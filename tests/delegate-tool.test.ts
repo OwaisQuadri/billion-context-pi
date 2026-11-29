@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildChildArgs, delegateSpawnOptions, injectedWaitMessage, buildWaitResult, buildCancelResult, getDelegateUsage, resetDelegateUsage, injectResult, effectiveExitCode, formatRunResult, resolveWaitTimeoutMs, findUndeliveredRuns, undeliveredNoticeFrom, buildRecoveryNotice, makeDelegateTool, exitLabel, cancelledFileNote, delegateStdinText, readActivityTail, scheduleRunNotification, flushDelegateNotifications, formatBatchRunSection, setDelegatePolicy, delegateChildEnv, asyncWatchdogDescription, ConcurrencyGate, setDelegateDefaults, resetDelegateDefaults, isValidThinkingLevel, resolvePerCallTimeoutMs } from "../src/delegate-tool.js";
+import { buildChildArgs, delegateSpawnOptions, injectedWaitMessage, buildWaitResult, buildCancelResult, getDelegateUsage, resetDelegateUsage, injectResult, effectiveExitCode, formatRunResult, resolveWaitTimeoutMs, findUndeliveredRuns, undeliveredNoticeFrom, buildRecoveryNotice, makeDelegateTool, exitLabel, cancelledFileNote, delegateStdinText, readActivityTail, scheduleRunNotification, flushDelegateNotifications, formatBatchRunSection, setDelegatePolicy, delegateChildEnv, asyncWatchdogDescription, ConcurrencyGate, setDelegateDefaults, resetDelegateDefaults, isValidThinkingLevel, resolvePerCallTimeoutMs, setDelegateNotifyDeliverAs } from "../src/delegate-tool.js";
 import { DEFAULT_DELEGATE_POLICY } from "../src/config.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -469,6 +469,19 @@ test("injectResult accumulates usage in separate mode when unreported", () => {
   assert.ok(total, "usage accumulated into session total");
   assert.equal(total!.input, 150);
   assert.equal(total!.output, 80);
+});
+
+test("injectResult queues the notification with the configured delivery", () => {
+  const delivered: unknown[] = [];
+  const pi = { sendUserMessage: (_text: string, options: { deliverAs?: string }) => delivered.push(options.deliverAs) };
+  injectResult(pi as any, "reviewer", "del_x", "test", "completed", 0, "/tmp/del_x.out", undefined, undefined, "separate", false);
+  setDelegateNotifyDeliverAs("steer");
+  try {
+    injectResult(pi as any, "reviewer", "del_y", "test", "completed", 0, "/tmp/del_y.out", undefined, undefined, "separate", false);
+  } finally {
+    setDelegateNotifyDeliverAs("followUp");
+  }
+  assert.deepEqual(delivered, ["followUp", "steer"]);
 });
 
 test("injectResult does not double-accumulate when usage already reported", () => {

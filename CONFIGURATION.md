@@ -152,6 +152,7 @@ All keys below are currently **ACTIVE**.
 | `delegate.asyncTimeoutMinutes` | number | `30` | 🟢 ACTIVE | Absolute hard limit for async delegate children, in minutes. `0` / `null` disables it. |
 | `delegate.maxConcurrent` | number | unlimited | 🟢 ACTIVE | Max background (`async`) delegates running at once; extra launches queue FIFO and start as slots free. `1` = forced serial. Overridden by `PI_ACP_DELEGATE_MAX_CONCURRENT`. |
 | `delegate.blocking` | `"allow"` \| `"refuse"` | `"allow"` | 🟢 ACTIVE | `"refuse"` turns off blocking waits: `acp_delegate_wait` on an unfinished run returns at once, `async: false` runs in the background, and the completion notification delivers the result. |
+| `delegate.notifyDeliverAs` | `"followUp"` \| `"steer"` | `"followUp"` | 🟢 ACTIVE | How a completion notification is queued while the parent agent is busy. `"steer"` delivers it after the current tool calls; Pi's `steeringMode` decides whether queued ones arrive together. |
 | `delegate.thinkingLevel` | string | _(unset)_ | 🟢 ACTIVE | Global default thinking level for delegates (per-call > role > global > Pi default). |
 | `delegate.agents` | object | _(unset)_ | 🟢 ACTIVE | Per-role default model + thinking level, keyed by role name. |
 | `delegate.fleetShortcut` | string | `ctrl+alt+d` | 🟢 ACTIVE | TUI shortcut for the `acp_delegate` fleet inspector; set `""` to disable registration. |
@@ -398,6 +399,13 @@ The `delegate` sub-object controls the `acp_delegate` sub-agent tool family (`ac
 - **Default:** `"allow"`
 - **Status:** 🟢 ACTIVE
 - **Description:** Whether the parent agent can block on a delegate. `"allow"` keeps the current behavior. With `"refuse"`, `acp_delegate_wait` on a run that has not finished returns at once with a refusal and does not register a waiter, so the run's completion notification stays active and delivers the result. A wait on a finished run still returns its result. `async: false` also runs in the background under `"refuse"`, because a sync call is a blocking wait; such runs count toward `delegate.maxConcurrent`, use `delegate.asyncTimeoutMinutes` (or the per-call `timeoutMinutes`) and `delegate.idleTimeoutMinutes` instead of `delegate.syncTimeoutMinutes`, and keep running when the parent turn is aborted (stop them with `acp_delegate_cancel`). Print and JSON hosts still run delegates synchronously, because they cannot receive a later notification. Any other value falls back to `"allow"` with a `delegate-config-invalid` warning. Only meaningful when `delegate.enabled` is `true`.
+
+### `delegate.notifyDeliverAs`
+
+- **Type:** `"followUp"` | `"steer"`
+- **Default:** `"followUp"`
+- **Status:** 🟢 ACTIVE
+- **Description:** How an async delegate's completion notification is queued while the parent agent is busy. `"followUp"` waits until the agent finishes its current work. `"steer"` delivers the notification after the current tool calls finish, so the agent sees results sooner. Pi's `steeringMode` and `followUpMode` settings decide whether queued messages arrive together (`"all"`) or one at a time (`"one-at-a-time"`, Pi's default). Any other value falls back to `"followUp"`. Only meaningful when `delegate.enabled` is `true`.
 
 ### `delegate.thinkingLevel`
 

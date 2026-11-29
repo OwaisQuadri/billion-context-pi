@@ -88,6 +88,7 @@ export interface DelegateConfig {
    *  "always" — always inject the notification (previous behavior). */
   notifyIfRead?: "skip" | "always";
   blocking?: "allow" | "refuse";
+  notifyDeliverAs?: "followUp" | "steer";
   /** Keybinding for the interactive TUI shortcut that opens the acp_delegate
    *  fleet inspector (live list + transcript). Default: "ctrl+alt+d". Set to
    *  "" (empty string) to disable keyboard registration entirely — the
@@ -120,6 +121,7 @@ export interface DelegatePolicy {
    *  read the result file after the run finished. Always resolved ("skip" default). */
   notifyIfRead: "skip" | "always";
   blocking: "allow" | "refuse";
+  notifyDeliverAs: "followUp" | "steer";
   /** Resolved TUI shortcut for the fleet inspector ("" = registration disabled). */
   fleetShortcut: string;
 }
@@ -135,6 +137,7 @@ export const DEFAULT_DELEGATE_POLICY: DelegatePolicy = {
   maxConcurrent: Infinity,
   notifyIfRead: "skip",
   blocking: "allow",
+  notifyDeliverAs: "followUp",
   fleetShortcut: DEFAULT_FLEET_SHORTCUT,
 };
 
@@ -413,7 +416,7 @@ export function resolveDelegate(adapter: AdapterConfig): DelegatePolicy {
       hint: "no-output watchdog is off; hung async runs must be cancelled manually via acp_delegate_cancel",
     });
   }
-  return { enabled, forceEnable, displayUsage, maxDepth, syncTimeoutMs, idleMs, asyncTimeoutMs, maxConcurrent, thinkingLevel: cfg.thinkingLevel, agents: cfg.agents, notifyIfRead: cfg.notifyIfRead ?? "skip", blocking: resolveBlocking(cfg.blocking), fleetShortcut: resolveFleetShortcut(cfg.fleetShortcut) };
+  return { enabled, forceEnable, displayUsage, maxDepth, syncTimeoutMs, idleMs, asyncTimeoutMs, maxConcurrent, thinkingLevel: cfg.thinkingLevel, agents: cfg.agents, notifyIfRead: cfg.notifyIfRead ?? "skip", blocking: resolveBlocking(cfg.blocking), notifyDeliverAs: cfg.notifyDeliverAs === "steer" ? "steer" : "followUp", fleetShortcut: resolveFleetShortcut(cfg.fleetShortcut) };
 }
 
 function resolveBlocking(value: unknown): "allow" | "refuse" {

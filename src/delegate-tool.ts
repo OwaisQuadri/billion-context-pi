@@ -359,6 +359,12 @@ export function setDelegateNotifyIfRead(mode: "skip" | "always"): void {
   delegateNotifyIfRead = mode;
 }
 
+let delegateNotifyDeliverAs: "followUp" | "steer" = "followUp";
+
+export function setDelegateNotifyDeliverAs(mode: "followUp" | "steer"): void {
+  delegateNotifyDeliverAs = mode;
+}
+
 /** Mark the run whose result file the model just read (via the `read` tool).
  *  Returns true when a run matched. A read of the final result file after the
  *  run finished means the model already saw the result — the completion
@@ -944,7 +950,7 @@ export function flushDelegateNotifications(): void {
   let sent = false;
   if (typeof send === "function") {
     try {
-      send.call(pi, text, { deliverAs: "followUp" });
+      send.call(pi, text, { deliverAs: delegateNotifyDeliverAs });
       sent = true;
     } catch (err) {
       logError("delegate", { event: "notify-batch-error", error: String(err), runIds: deliverable.map((r) => r.runId).join(",") });
@@ -1962,7 +1968,7 @@ export function injectResult(
     // sendUserMessage is fire-and-forget (returns void): it enqueues a
     // follow-up turn. Interactive/rpc sessions consume it via their main loop;
     // injection at shutdown is best-effort (no API to await a turn).
-    send.call(pi, text, { deliverAs: "followUp" });
+    send.call(pi, text, { deliverAs: delegateNotifyDeliverAs });
     // Commit the recovery marking only now: a thrown send above must leave the
     // covered runs undelivered so a later carrier can still recover them.
     for (const r of covered) r.injected = true;
