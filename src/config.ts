@@ -419,12 +419,6 @@ export function resolveDelegate(adapter: AdapterConfig): DelegatePolicy {
 /** Resolve the fleet-inspector TUI shortcut: a string passes through verbatim
  *  ("" disables registration); a non-string falls back to the default with a
  *  logged warning rather than failing the session (#412). */
-function resolveNotifyDeliverAs(value: unknown): "followUp" | "steer" {
-  if (value === "followUp" || value === "steer") return value;
-  if (value !== undefined) logWarn("config", { event: "delegate-config-invalid", field: "notifyDeliverAs", value: String(value), fallback: "followUp" });
-  return "followUp";
-}
-
 function resolveFleetShortcut(value: unknown): string {
   if (typeof value === "string") return value;
   if (value !== undefined) logWarn("config", { event: "delegate-config-invalid", field: "fleetShortcut", value: String(value), fallback: DEFAULT_FLEET_SHORTCUT });
@@ -647,4 +641,10 @@ export function parsePercent(v: number | string): number {
   const s = v.trim();
   if (s.endsWith("%")) return Number(s.slice(0, -1)) / 100;
   return Number(s);
+}
+
+function resolveNotifyDeliverAs(value: unknown): "followUp" | "steer" {
+  if (value === "followUp" || value === "steer") return value;
+  if (value !== undefined) logWarn("config", { event: "delegate-config-invalid", field: "notifyDeliverAs", value: String(value), fallback: "followUp" });
+  return "followUp";
 }
