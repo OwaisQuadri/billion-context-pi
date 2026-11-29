@@ -413,12 +413,18 @@ export function resolveDelegate(adapter: AdapterConfig): DelegatePolicy {
       hint: "no-output watchdog is off; hung async runs must be cancelled manually via acp_delegate_cancel",
     });
   }
-  return { enabled, forceEnable, displayUsage, maxDepth, syncTimeoutMs, idleMs, asyncTimeoutMs, maxConcurrent, thinkingLevel: cfg.thinkingLevel, agents: cfg.agents, notifyIfRead: cfg.notifyIfRead ?? "skip", notifyDeliverAs: cfg.notifyDeliverAs === "steer" ? "steer" : "followUp", fleetShortcut: resolveFleetShortcut(cfg.fleetShortcut) };
+  return { enabled, forceEnable, displayUsage, maxDepth, syncTimeoutMs, idleMs, asyncTimeoutMs, maxConcurrent, thinkingLevel: cfg.thinkingLevel, agents: cfg.agents, notifyIfRead: cfg.notifyIfRead ?? "skip", notifyDeliverAs: resolveNotifyDeliverAs(cfg.notifyDeliverAs), fleetShortcut: resolveFleetShortcut(cfg.fleetShortcut) };
 }
 
 /** Resolve the fleet-inspector TUI shortcut: a string passes through verbatim
  *  ("" disables registration); a non-string falls back to the default with a
  *  logged warning rather than failing the session (#412). */
+function resolveNotifyDeliverAs(value: unknown): "followUp" | "steer" {
+  if (value === "followUp" || value === "steer") return value;
+  if (value !== undefined) logWarn("config", { event: "delegate-config-invalid", field: "notifyDeliverAs", value: String(value), fallback: "followUp" });
+  return "followUp";
+}
+
 function resolveFleetShortcut(value: unknown): string {
   if (typeof value === "string") return value;
   if (value !== undefined) logWarn("config", { event: "delegate-config-invalid", field: "fleetShortcut", value: String(value), fallback: DEFAULT_FLEET_SHORTCUT });
