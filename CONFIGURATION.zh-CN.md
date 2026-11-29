@@ -150,6 +150,7 @@
 | `delegate.idleTimeoutMinutes` | number | `5` | 🟢 ACTIVE | 异步 delegate 子进程的闲置看门狗——无输出超过该时长即强制结束。`0` / `null` 禁用。 |
 | `delegate.asyncTimeoutMinutes` | number | `30` | 🟢 ACTIVE | 异步 delegate 子进程的绝对硬上限（分钟）。`0` / `null` 禁用。 |
 | `delegate.maxConcurrent` | number | unlimited | 🟢 ACTIVE | 同时运行的后台（`async`）delegate 上限；超出的启动按 FIFO 排队，有空位时自动开始。`1` = 强制串行。可被 `PI_ACP_DELEGATE_MAX_CONCURRENT` 覆盖。 |
+| `delegate.notifyDeliverAs` | `"followUp"` \| `"steer"` | `"followUp"` | 🟢 ACTIVE | 父 agent 忙碌时完成通知的排队方式。`"steer"` 在当前工具调用结束后送达；Pi 的 `steeringMode` 决定排队的通知是否一起送达。 |
 | `delegate.thinkingLevel` | string | _（未设置）_ | 🟢 ACTIVE | delegate 全局默认 thinking level（per-call > 角色 > 全局 > Pi 默认）。 |
 | `delegate.agents` | object | _（未设置）_ | 🟢 ACTIVE | 按角色配置默认模型 + thinking level，以角色名为键。 |
 | `delegate.fleetShortcut` | string | `ctrl+alt+d` | 🟢 ACTIVE | `acp_delegate` fleet inspector 的 TUI 快捷键；设为 `""` 可关闭注册。 |
@@ -386,6 +387,13 @@
 - **状态：** 🟢 ACTIVE
 - **环境变量覆盖：** `PI_ACP_DELEGATE_MAX_CONCURRENT`（优先于本键）
 - **说明：** 限制**同时运行**的后台（`async: true`）delegate 数量。达到上限后，后续启动进入 FIFO 队列，有空位时自动开始——不会丢弃，只是排队等待。设为 `1` 可强制严格串行执行（适合低性能机器上并行子代理争抢 CPU 而超时的场景）。同步（`async: false`）调用始终立即运行，不受此上限影响。无效值（非整数或 `< 1`）会带警告回退到 unlimited，而不是让会话失败。仅在 `delegate.enabled` 为 `true` 时有意义。
+
+### `delegate.notifyDeliverAs`
+
+- **类型：** `"followUp"` | `"steer"`
+- **默认值：** `"followUp"`
+- **状态：** 🟢 ACTIVE
+- **说明：** 父 agent 忙碌时，异步 delegate 完成通知的排队方式。`"followUp"` 等到 agent 完成当前工作。`"steer"` 在当前工具调用结束后送达通知，agent 能更早看到结果。Pi 的 `steeringMode` 和 `followUpMode` 设置决定排队的消息是一起送达（`"all"`）还是逐条送达（`"one-at-a-time"`，Pi 默认值）。其他值回退为 `"followUp"`。仅在 `delegate.enabled` 为 `true` 时有效。
 
 ### `delegate.thinkingLevel`
 

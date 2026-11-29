@@ -129,6 +129,12 @@ test("resolveDelegate: notifyIfRead always is honored, skip is the default", () 
   assert.equal(resolveDelegate({ delegate: { enabled: true } }).notifyIfRead, "skip");
 });
 
+test("resolveDelegate: notifyDeliverAs steer is honored, followUp is the default", () => {
+  assert.equal(resolveDelegate({ delegate: { notifyDeliverAs: "steer" } }).notifyDeliverAs, "steer");
+  assert.equal(resolveDelegate({ delegate: { enabled: true } }).notifyDeliverAs, "followUp");
+  assert.equal(resolveDelegate({ delegate: { notifyDeliverAs: "nextTurn" as never } }).notifyDeliverAs, "followUp");
+});
+
 test("resolveDelegate: object with enabled + displayUsage", () => {
   const r = resolveDelegate({ delegate: { enabled: false, displayUsage: "merged" } });
   assert.equal(r.enabled, false);
