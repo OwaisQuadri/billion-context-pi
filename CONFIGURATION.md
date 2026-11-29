@@ -405,7 +405,7 @@ The `delegate` sub-object controls the `acp_delegate` sub-agent tool family (`ac
 - **Type:** `"followUp"` | `"steer"`
 - **Default:** `"followUp"`
 - **Status:** 🟢 ACTIVE
-- **Description:** How an async delegate's completion notification is queued while the parent agent is busy. `"followUp"` waits until the agent finishes its current work. `"steer"` delivers the notification after the current tool calls finish, so the agent sees results sooner. Pi's `steeringMode` and `followUpMode` settings decide whether queued messages arrive together (`"all"`) or one at a time (`"one-at-a-time"`, Pi's default). Any other value falls back to `"followUp"`. Only meaningful when `delegate.enabled` is `true`.
+- **Description:** How an async delegate's completion notification is queued while the parent agent is busy. `"followUp"` waits until the agent finishes its current work. `"steer"` delivers the notification after the current tool calls finish, so the agent sees results sooner. Pi's `steeringMode` and `followUpMode` settings decide whether queued messages arrive together (`"all"`) or one at a time (`"one-at-a-time"`, Pi's default). With `"steer"`, each notification is a user message in the middle of the agent's work, so ACP starts a new turn there: the per-turn compress retry limit and context nudge state reset at each delegate completion. Any other value falls back to `"followUp"` with a logged warning. Only meaningful when `delegate.enabled` is `true`.
 
 ### `delegate.thinkingLevel`
 

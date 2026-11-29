@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildChildArgs, delegateSpawnOptions, injectedWaitMessage, buildWaitResult, buildCancelResult, getDelegateUsage, resetDelegateUsage, injectResult, effectiveExitCode, formatRunResult, resolveWaitTimeoutMs, findUndeliveredRuns, undeliveredNoticeFrom, buildRecoveryNotice, makeDelegateTool, exitLabel, cancelledFileNote, delegateStdinText, readActivityTail, scheduleRunNotification, flushDelegateNotifications, formatBatchRunSection, setDelegatePolicy, delegateChildEnv, asyncWatchdogDescription, ConcurrencyGate, setDelegateDefaults, resetDelegateDefaults, isValidThinkingLevel, resolvePerCallTimeoutMs, setDelegateNotifyDeliverAs } from "../src/delegate-tool.js";
 import { DEFAULT_DELEGATE_POLICY } from "../src/config.js";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 /** Minimal ctx mock - buildChildArgs reads ctx.model and sessionManager. */
 function mockCtx(host: "pi" | "omp" = "pi"): ExtensionContext {
@@ -473,11 +473,11 @@ test("injectResult accumulates usage in separate mode when unreported", () => {
 
 test("injectResult queues the notification with the configured delivery", () => {
   const delivered: unknown[] = [];
-  const pi = { sendUserMessage: (_text: string, options: { deliverAs?: string }) => delivered.push(options.deliverAs) };
-  injectResult(pi as any, "reviewer", "del_x", "test", "completed", 0, "/tmp/del_x.out", undefined, undefined, "separate", false);
+  const pi = { sendUserMessage: (_text: string, options: { deliverAs?: string }) => delivered.push(options.deliverAs) } as unknown as ExtensionAPI;
+  injectResult(pi, "reviewer", "del_x", "test", "completed", 0, "/tmp/del_x.out", undefined, undefined, "separate", false);
   setDelegateNotifyDeliverAs("steer");
   try {
-    injectResult(pi as any, "reviewer", "del_y", "test", "completed", 0, "/tmp/del_y.out", undefined, undefined, "separate", false);
+    injectResult(pi, "reviewer", "del_y", "test", "completed", 0, "/tmp/del_y.out", undefined, undefined, "separate", false);
   } finally {
     setDelegateNotifyDeliverAs("followUp");
   }
@@ -921,6 +921,20 @@ test("flushDelegateNotifications coalesces queued runs into a single message", (
   assert.equal(a.injected, true, "del_a marked delivered");
   assert.equal(b.injected, true, "del_b marked delivered");
   assert.equal(a.notifyQueued, false, "queue flag cleared");
+});
+
+test("flushDelegateNotifications queues the batch with the configured delivery", () => {
+  const delivered: unknown[] = [];
+  const pi = { sendUserMessage: (_text: string, options: { deliverAs?: string }) => delivered.push(options.deliverAs) } as unknown as ExtensionAPI;
+  setDelegateNotifyDeliverAs("steer");
+  try {
+    scheduleRunNotification(pi, mkRun("del_s1", "completed", { result: { code: 0, file: "/tmp/del_s1.out", body: "ok" } }));
+    scheduleRunNotification(pi, mkRun("del_s2", "completed", { result: { code: 0, file: "/tmp/del_s2.out", body: "ok" } }));
+    flushDelegateNotifications();
+  } finally {
+    setDelegateNotifyDeliverAs("followUp");
+  }
+  assert.deepEqual(delivered, ["steer"]);
 });
 
 test("flush skips queued runs that gained a waiter or were consumed meanwhile", () => {

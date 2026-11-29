@@ -401,7 +401,7 @@
 - **类型：** `"followUp"` | `"steer"`
 - **默认值：** `"followUp"`
 - **状态：** 🟢 ACTIVE
-- **说明：** 父 agent 忙碌时，异步 delegate 完成通知的排队方式。`"followUp"` 等到 agent 完成当前工作。`"steer"` 在当前工具调用结束后送达通知，agent 能更早看到结果。Pi 的 `steeringMode` 和 `followUpMode` 设置决定排队的消息是一起送达（`"all"`）还是逐条送达（`"one-at-a-time"`，Pi 默认值）。其他值回退为 `"followUp"`。仅在 `delegate.enabled` 为 `true` 时有效。
+- **说明：** 父 agent 忙碌时，异步 delegate 完成通知的排队方式。`"followUp"` 等到 agent 完成当前工作。`"steer"` 在当前工具调用结束后送达通知，agent 能更早看到结果。Pi 的 `steeringMode` 和 `followUpMode` 设置决定排队的消息是一起送达（`"all"`）还是逐条送达（`"one-at-a-time"`，Pi 默认值）。使用 `"steer"` 时，每条通知都是 agent 工作中途的一条用户消息，ACP 会在此处开始新的一轮：每次 delegate 完成时，每轮的 compress 重试上限和上下文提醒状态都会重置。其他值回退为 `"followUp"` 并记录警告。仅在 `delegate.enabled` 为 `true` 时有效。
 
 ### `delegate.thinkingLevel`
 
