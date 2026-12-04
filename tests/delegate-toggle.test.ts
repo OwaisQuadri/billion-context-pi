@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import { createAcpExtension } from "../src/index.js";
+import { acpDelegatePrompt, ACP_DELEGATE_PROMPT } from "../src/system-prompt.js";
 
 // #409: the `delegate: false` escape hatch for users who bring their own sub-agent
 // extension must remove BOTH halves of the acp_delegate surface — the three tools
@@ -138,4 +139,26 @@ test("delegate toggle: project acp.json wins over global in both directions", as
         assert.ok(tools.includes("acp_delegate"), "project delegate:true must override global delegate:false");
         assert.ok(systemPrompt.includes(DELEGATE_PROMPT_MARKER));
     });
+});
+
+test("delegate toggle: a mid-session delegate.blocking edit keeps the session-start prompt text in both directions", async () => {
+    const cases = [
+        { start: "allow", edit: "refuse", kept: ACP_DELEGATE_PROMPT },
+        { start: "refuse", edit: "allow", kept: acpDelegatePrompt("refuse") },
+    ] as const;
+    for (const { start, edit, kept } of cases) {
+        await withConfigs(undefined, { delegate: { blocking: start } }, async (cwd) => {
+            const { api, handlers } = captureApi();
+            createAcpExtension({ ...ADAPTER })(api as any);
+            const ctx = fakeCtx(cwd);
+            const { systemPrompt: before } = await boot(api, handlers, cwd);
+            assert.ok(before.includes(kept), `${start} prompt at session start`);
+
+            await writeFile(join(cwd, CONFIG_DIR_NAME, "acp.json"), JSON.stringify({ delegate: { blocking: edit } }));
+            await handlers.get("context")![0]!({ type: "context", messages: [] }, ctx);
+            const after = (await handlers.get("before_agent_start")![0]!({ systemPrompt: "BASE" }, ctx)).systemPrompt as string;
+            assert.ok(after.includes(kept), `${start} prompt kept after the edit to ${edit}`);
+            assert.ok(!after.includes(acpDelegatePrompt(edit)), `${edit} prompt not used before the next session`);
+        });
+    }
 });

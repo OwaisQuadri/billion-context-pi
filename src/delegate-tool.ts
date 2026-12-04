@@ -254,6 +254,10 @@ export function setDelegatePolicy(policy: DelegatePolicy): void {
   delegatePolicy = policy;
 }
 
+export function getDelegateBlocking(): DelegatePolicy["blocking"] {
+  return delegatePolicy.blocking;
+}
+
 // ─── Delegate concurrency gate (#294) ───────────────────────────────────────
 // At most `capacity` background children run at once (Infinity = unlimited);
 // extra launches wait in a FIFO queue. Cancelling a QUEUED launch marks it
@@ -589,60 +593,73 @@ export function resolvePerCallTimeoutMs(raw: number | undefined, fallbackMs: num
   return Math.round(Math.min(raw, MAX_PER_CALL_TIMEOUT_MINUTES) * 60_000);
 }
 
-const DelegateParams = Type.Object({
-  agent: Type.String({
-    description: `Role of the delegate. One of: ${AGENT_NAMES.join(", ")}. See tool description for what each does.`,
-  }),
-  task: Type.Optional(
-    Type.String({
-      description: "The self-contained task to hand off. State purpose, scope, and any constraints explicitly. Required for fresh runs; optional when resuming via resumeFrom (if given, it is appended as extra guidance for this attempt).",
+function delegateParams(isWaitRefused: boolean) {
+  return Type.Object({
+    agent: Type.String({
+      description: `Role of the delegate. One of: ${AGENT_NAMES.join(", ")}. See tool description for what each does.`,
     }),
-  ),
-  resumeFrom: Type.Optional(
-    Type.String({
-      description: 'Resume a previously failed/cancelled run: the new delegate restores that run\'s session (original task, tool calls already made, partial findings) and continues from where it left off instead of starting over. Pass the earlier runId. When resuming, `task` is optional — if given, it is appended as extra guidance for this attempt. (pi host only.)',
-    }),
-  ),
-  cwd: Type.Optional(
-    Type.String({ description: "Working directory for the delegate (default: current project dir)." }),
-  ),
-  model: Type.Optional(
-    Type.String({ description: 'Model override as "provider/id". Default: this role\'s configured model (delegate.agents.<role>.model), else inherit the current model.' }),
-  ),
-  thinkingLevel: Type.Optional(
-    Type.String({ description: `Per-call thinking-level override: ${VALID_THINKING_LEVELS.join("|")}. Default: this role's configured level, else the global delegate.thinkingLevel, else Pi's own default.` }),
-  ),
-  async: Type.Optional(
-    Type.Boolean({
-      description: "If true (default), return immediately with a runId. In long-lived sessions (interactive/rpc) a short notification is injected into chat when the delegate finishes; in one-shot sessions (print/json, e.g. `pi -p` / SDK) async auto-downgrades to sync and the result is returned here. If false, always block and return the output here.",
-    }),
-  ),
-  showThinking: Type.Optional(
-    Type.Boolean({
-      description: "If true, the delegate's thinking deltas are also written to the live activity file (default: false — only tool activity is shown).",
-    }),
-  ),
-  timeoutMinutes: Type.Optional(
-    Type.Number({
-      description: `Per-call override for this run's hard wall-clock timeout, in minutes (e.g. 90). When async=true it overrides the async hard limit; when async=false it overrides the sync limit. Omit to use the configured default (delegate.asyncTimeoutMinutes / syncTimeoutMinutes via acp.json or env). Capped at ${MAX_PER_CALL_TIMEOUT_MINUTES}m (24h); the no-output (idle) watchdog is unaffected.`,
-    }),
-  ),
-});
+    task: Type.Optional(
+      Type.String({
+        description: "The self-contained task to hand off. State purpose, scope, and any constraints explicitly. Required for fresh runs; optional when resuming via resumeFrom (if given, it is appended as extra guidance for this attempt).",
+      }),
+    ),
+    resumeFrom: Type.Optional(
+      Type.String({
+        description: 'Resume a previously failed/cancelled run: the new delegate restores that run\'s session (original task, tool calls already made, partial findings) and continues from where it left off instead of starting over. Pass the earlier runId. When resuming, `task` is optional — if given, it is appended as extra guidance for this attempt. (pi host only.)',
+      }),
+    ),
+    cwd: Type.Optional(
+      Type.String({ description: "Working directory for the delegate (default: current project dir)." }),
+    ),
+    model: Type.Optional(
+      Type.String({ description: 'Model override as "provider/id". Default: this role\'s configured model (delegate.agents.<role>.model), else inherit the current model.' }),
+    ),
+    thinkingLevel: Type.Optional(
+      Type.String({ description: `Per-call thinking-level override: ${VALID_THINKING_LEVELS.join("|")}. Default: this role's configured level, else the global delegate.thinkingLevel, else Pi's own default.` }),
+    ),
+    async: Type.Optional(
+      Type.Boolean({
+        description: isWaitRefused
+          ? "If true (default), return immediately with a runId. In long-lived sessions (interactive/rpc) a short notification is injected into chat when the delegate finishes; in one-shot sessions (print/json, e.g. `pi -p` / SDK) async auto-downgrades to sync and the result is returned here. If false, the delegate also runs in the background, because blocking waits are off (delegate.blocking: \"refuse\"); only in one-shot sessions (print/json) does it block and return the output here."
+          : "If true (default), return immediately with a runId. In long-lived sessions (interactive/rpc) a short notification is injected into chat when the delegate finishes; in one-shot sessions (print/json, e.g. `pi -p` / SDK) async auto-downgrades to sync and the result is returned here. If false, always block and return the output here.",
+      }),
+    ),
+    showThinking: Type.Optional(
+      Type.Boolean({
+        description: "If true, the delegate's thinking deltas are also written to the live activity file (default: false — only tool activity is shown).",
+      }),
+    ),
+    timeoutMinutes: Type.Optional(
+      Type.Number({
+        description: isWaitRefused
+          ? `Per-call override for this run's hard wall-clock timeout, in minutes (e.g. 90). It overrides the async hard limit, also when async=false, because blocking waits are off (delegate.blocking: "refuse"); only in one-shot sessions (print/json) does it override the sync limit. Omit to use the configured default (delegate.asyncTimeoutMinutes via acp.json or env). Capped at ${MAX_PER_CALL_TIMEOUT_MINUTES}m (24h); the no-output (idle) watchdog is unaffected.`
+          : `Per-call override for this run's hard wall-clock timeout, in minutes (e.g. 90). When async=true it overrides the async hard limit; when async=false it overrides the sync limit. Omit to use the configured default (delegate.asyncTimeoutMinutes / syncTimeoutMinutes via acp.json or env). Capped at ${MAX_PER_CALL_TIMEOUT_MINUTES}m (24h); the no-output (idle) watchdog is unaffected.`,
+      }),
+    ),
+  });
+}
 
-type DelegateArgs = Static<typeof DelegateParams>;
+type DelegateParams = ReturnType<typeof delegateParams>;
+type DelegateArgs = Static<DelegateParams>;
 
 const CancelParams = Type.Object({
   runId: Type.String({ description: "The runId returned by acp_delegate to cancel." }),
 });
 
-const WaitParams = Type.Object({
-  runId: Type.String({ description: "The runId returned by acp_delegate to wait for." }),
-  timeout: Type.Optional(
-    Type.Integer({
-      description: `Maximum time to block waiting for the result, in milliseconds. Default ${WAIT_TIMEOUT_MS_DEFAULT} (10s); max ${WAIT_TIMEOUT_MS_MAX} (300s). Values below 1000 are treated as seconds (so 180 means 180s, not 180ms). If the delegate does not finish in time, returns "failed (not ready)" — do NOT keep waiting or retry; go do other work, and a completion notification will still be injected when it completes.`,
-    }),
-  ),
-});
+function waitParams(isWaitRefused: boolean) {
+  return Type.Object({
+    runId: Type.String({ description: "The runId returned by acp_delegate to wait for." }),
+    timeout: Type.Optional(
+      Type.Integer({
+        description: isWaitRefused
+          ? "Not used: blocking waits are off (delegate.blocking: \"refuse\"). For a run that has not finished, this tool returns at once and does not wait."
+          : `Maximum time to block waiting for the result, in milliseconds. Default ${WAIT_TIMEOUT_MS_DEFAULT} (10s); max ${WAIT_TIMEOUT_MS_MAX} (300s). Values below 1000 are treated as seconds (so 180 means 180s, not 180ms). If the delegate does not finish in time, returns "failed (not ready)" — do NOT keep waiting or retry; go do other work, and a completion notification will still be injected when it completes.`,
+      }),
+    ),
+  });
+}
+
+type WaitParams = ReturnType<typeof waitParams>;
 
 /** Extract non-negative cost values from a Usage.cost object. Returns undefined
  *  if all cost fields are 0 or negative. */
@@ -693,11 +710,21 @@ const agentListLine = (name: string): string => {
   return `  • ${name} - ${blurb[name]} [tools: ${def.tools}${def.restricted ? " + ACP context tools" : ""}]`;
 };
 
-export function makeDelegateTool(pi: ExtensionAPI): ToolDefinition<typeof DelegateParams> {
+export function makeDelegateTool(pi: ExtensionAPI): ToolDefinition<DelegateParams> {
   const maxConcurrent = delegatePolicy.maxConcurrent;
   const concurrencyNote = Number.isFinite(maxConcurrent)
     ? `\n• Concurrency limit: at most ${maxConcurrent} background delegate(s) run at once; extra launches stay QUEUED and start automatically as slots free. Set delegate.maxConcurrent in acp.json (or PI_ACP_DELEGATE_MAX_CONCURRENT) to change it.`
     : "";
+  const isWaitRefused = delegatePolicy.blocking === "refuse";
+  const asyncLine = isWaitRefused
+    ? `• async=true (default): returns immediately with a runId. The delegate runs in the background. Blocking waits are off (delegate.blocking: "refuse"): do not wait for a delegate that has not finished. A short completion notification (status + file path) is injected into this chat when it finishes — unless you already read the result file after it finished, in which case the notification is skipped (you have the result). In one-shot sessions (print/json) async auto-downgrades to sync so the result is returned inline within the same turn. Call acp_delegate again to launch more runs in parallel.${concurrencyNote}`
+    : `• async=true (default): returns immediately with a runId. The delegate runs in the background. Call acp_delegate_wait({ runId }) to block for its result (up to a timeout); if you let the timeout lapse, or never call wait, a short completion notification (status + file path) is still injected into this chat when it finishes — unless you already read the result file after it finished, in which case the notification is skipped (you have the result). In one-shot sessions (print/json) async auto-downgrades to sync so the result is returned inline within the same turn. Call acp_delegate again to launch more runs in parallel.${concurrencyNote}`;
+  const syncLine = isWaitRefused
+    ? "• async=false: also runs in the background, because blocking waits are off. It returns a runId, and the completion notification delivers the result. In one-shot sessions (print/json) it stays synchronous."
+    : "• async=false: blocks until the delegate finishes. The full output is saved to a file; the tool result contains the path. Use the `read` tool to open the file for the complete content.";
+  const fetchLine = isWaitRefused
+    ? "There is NO status tool and NO blocking wait. The completion notification delivers each delegate's result. acp_delegate_wait returns a result only for a run that already finished. Use acp_delegate_cancel only to stop a run you no longer want."
+    : "There is NO non-blocking status tool. To get a delegate's result, call acp_delegate_wait with the runId — it blocks until the run finishes or the timeout elapses. Use acp_delegate_cancel only to stop a run you no longer want.";
   return {
     name: "acp_delegate",
     label: "ACP Delegate",
@@ -707,11 +734,11 @@ Agents (pick by name):
 ${AGENT_NAMES.map(agentListLine).join("\n")}
 
 Behavior:
-• async=true (default): returns immediately with a runId. The delegate runs in the background. Call acp_delegate_wait({ runId }) to block for its result (up to a timeout); if you let the timeout lapse, or never call wait, a short completion notification (status + file path) is still injected into this chat when it finishes — unless you already read the result file after it finished, in which case the notification is skipped (you have the result). In one-shot sessions (print/json) async auto-downgrades to sync so the result is returned inline within the same turn. Call acp_delegate again to launch more runs in parallel.${concurrencyNote}
-• async=false: blocks until the delegate finishes. The full output is saved to a file; the tool result contains the path. Use the \`read\` tool to open the file for the complete content.
+${asyncLine}
+${syncLine}
 • timeoutMinutes: optionally set a per-task hard timeout (minutes) for this run when you know roughly how long it needs — overrides the configured default (capped at 24h).
 
-There is NO non-blocking status tool. To get a delegate's result, call acp_delegate_wait with the runId — it blocks until the run finishes or the timeout elapses. Use acp_delegate_cancel only to stop a run you no longer want.
+${fetchLine}
 
 Failure & resume:
 • Failed and cancelled runs KEEP their output files (partial reply + activity log) — read them to see what the delegate produced before dying.
@@ -728,7 +755,7 @@ The delegate runs in its own clean pi process — it does NOT see this conversat
       "A failed/cancelled run keeps its output files and can be resumed with resumeFrom: \"<runId>\" — prefer resuming over re-dispatching when the earlier work is worth keeping.",
       "For changes you must apply yourself, delegate read-only investigation (reviewer/researcher/oracle) and keep the main context as the sole writer.",
     ],
-    parameters: DelegateParams,
+    parameters: delegateParams(isWaitRefused),
     async execute(toolCallId, params, signal, _onUpdate, ctx): Promise<AgentToolResult<unknown>> {
       const args = params as DelegateArgs;
       let outcome = await runDelegate(pi, args, ctx, signal);
@@ -1046,7 +1073,7 @@ export function buildCancelResult(
   return { details: undefined, content: [{ type: "text", text: content }] };
 }
 
-export function makeDelegateWaitTool(_pi: ExtensionAPI): ToolDefinition<typeof WaitParams> {
+export function makeDelegateWaitTool(_pi: ExtensionAPI): ToolDefinition<WaitParams> {
   const exec = async (args: { runId: string; timeout?: number }, signal?: AbortSignal): Promise<AgentToolResult<unknown>> => {
     const run = runs.get(args.runId);
     if (!run) {
@@ -1077,6 +1104,10 @@ export function makeDelegateWaitTool(_pi: ExtensionAPI): ToolDefinition<typeof W
         return buildWaitResult(run, `Delegate \`${args.runId}\` finished but no result is available (persist error).`, displayMode);
       }
       return buildWaitResult(run, formatRunResult(run), displayMode);
+    }
+    if (delegatePolicy.blocking === "refuse") {
+      logInfo("delegate", { event: "wait-refused", runId: args.runId });
+      return { details: undefined, content: [{ type: "text", text: `Delegate \`${args.runId}\` has not finished. Blocking waits are off (delegate.blocking: "refuse"). Do other work now; a completion notification (with the result file path) will be injected into the chat when it finishes.` }] };
     }
     const timeoutMs = resolveWaitTimeoutMs(args.timeout);
     // Refuse to park a second waiter on the same run: a second wait would
@@ -1121,17 +1152,24 @@ export function makeDelegateWaitTool(_pi: ExtensionAPI): ToolDefinition<typeof W
       );
     });
   };
+  const isWaitRefused = delegatePolicy.blocking === "refuse";
   return {
     name: "acp_delegate_wait",
     label: "ACP Delegate Wait",
-    description:
-      "Block until an acp_delegate async run finishes, then return its result (status + file path). This is the ONLY way to fetch a delegate's result — there is no non-blocking status tool, so you cannot poll. Default timeout is 10s (max 300s). If the delegate finishes within the timeout, its result is returned here (same format as a sync delegate). If it times out, the run keeps going in the background and you should STOP waiting — do not retry in a loop; go do other work, and a completion notification will still be injected into the chat when it finishes.",
+    description: isWaitRefused
+      ? "Return the result (status + file path) of an acp_delegate run that already finished. Blocking waits are off (delegate.blocking: \"refuse\"): for a run that has not finished, this tool returns at once and does not wait. Do not call it again for that run; go do other work, and a completion notification will be injected into the chat when it finishes."
+      : "Block until an acp_delegate async run finishes, then return its result (status + file path). This is the ONLY way to fetch a delegate's result — there is no non-blocking status tool, so you cannot poll. Default timeout is 10s (max 300s). If the delegate finishes within the timeout, its result is returned here (same format as a sync delegate). If it times out, the run keeps going in the background and you should STOP waiting — do not retry in a loop; go do other work, and a completion notification will still be injected into the chat when it finishes.",
     promptSnippet: 'acp_delegate_wait({ runId: "del_..." })',
-    promptGuidelines: [
-      "Use this to fetch a delegate's result instead of polling a status tool.",
-      "If it times out, do NOT retry — go do other work and let the background notification reach you.",
-    ],
-    parameters: WaitParams,
+    promptGuidelines: isWaitRefused
+      ? [
+        "Use this only for a run that already finished; the completion notification delivers every result.",
+        "For a delegate that has not finished it returns at once. Do NOT call it again; go do other work and let the background notification reach you.",
+      ]
+      : [
+        "Use this to fetch a delegate's result instead of polling a status tool.",
+        "If it times out, do NOT retry — go do other work and let the background notification reach you.",
+      ],
+    parameters: waitParams(isWaitRefused),
     async execute(_toolCallId, params, signal): Promise<AgentToolResult<unknown>> {
       return withUndeliveredNotice(await exec(params as { runId: string; timeout?: number }, signal));
     },
@@ -1253,6 +1291,9 @@ async function runDelegate(
   if (requestedAsync && !isAsync) {
     debug.event("delegate-async-downgraded", { reason: `mode=${ctx.mode}` });
     logInfo("delegate", { event: "async-downgraded", reason: `mode=${ctx.mode}` });
+  }
+  if (!requestedAsync && isAsync) {
+    logInfo("delegate", { event: "async-upgraded", reason: "blocking=refuse" });
   }
   // Per-call hard-timeout override (#286): the model sizes a specific run's
   // wall-clock budget instead of relying on the global acp.json/env default.
@@ -1529,6 +1570,8 @@ async function runDelegate(
       child.unref();
     };
 
+    const isWaitRefused = delegatePolicy.blocking === "refuse";
+    const noWaitLine = "Continue other work now. A completion notification (with the result file path) is injected here when the delegate finishes.";
     const startedNow = delegateGate.launchOrQueue(runId, launch);
     if (startedNow) {
       return [
@@ -1542,7 +1585,7 @@ async function runDelegate(
           : `The reply is streaming to \`${replyFile}\` — read it anytime to see partial output (this host has no json event mode, so tool activity is not visible).`,
         asyncWatchdogDescription(effectiveAsyncMs),
         ``,
-        `Call acp_delegate_wait({ runId: "${runId}" }) to block for the result (default 10s timeout). If the wait times out, or you skip it, a completion notification (with the result file path) is still injected here automatically when the delegate finishes — so you may also just continue other work now and let the result find you.`,
+        isWaitRefused ? noWaitLine : `Call acp_delegate_wait({ runId: "${runId}" }) to block for the result (default 10s timeout). If the wait times out, or you skip it, a completion notification (with the result file path) is still injected here automatically when the delegate finishes — so you may also just continue other work now and let the result find you.`,
       ].join("\n");
     }
     return [
@@ -1551,7 +1594,7 @@ async function runDelegate(
         : `Delegated to **${args.agent}** (runId \`${runId}\`).`,
       `Task: ${truncate(taskText, 160)}`,
       `QUEUED — at most ${delegatePolicy.maxConcurrent} background delegate(s) run concurrently; ${Math.max(0, delegateGate.queuedCount - 1)} ahead of it. It starts automatically when a slot frees.`,
-      `Call acp_delegate_wait({ runId: "${runId}" }) to block for the result; a completion notification is injected when it finishes (unless you already read the result file after it finished — then it's skipped).`,
+      isWaitRefused ? noWaitLine : `Call acp_delegate_wait({ runId: "${runId}" }) to block for the result; a completion notification is injected when it finishes (unless you already read the result file after it finished — then it's skipped).`,
     ].join("\n");
   }
 
@@ -1600,7 +1643,7 @@ export async function buildChildArgs(
   // file). Sync delegates always keep print mode: they return a single text
   // result, no streaming, and the async auto-downgrade (print/json host) must
   // stay safe.
-  const isAsync = args.async !== false && ctx.mode !== "print" && ctx.mode !== "json";
+  const isAsync = (args.async !== false || delegatePolicy.blocking === "refuse") && ctx.mode !== "print" && ctx.mode !== "json";
   const useJsonStream = isAsync && isPiHost(ctx.sessionManager);
   // Pi hosts persist the delegate's own session to a deterministic file so a
   // failed/cancelled run can be resumed: `--session <path>` continues the

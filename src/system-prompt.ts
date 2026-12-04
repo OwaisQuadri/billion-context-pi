@@ -98,10 +98,14 @@ export function buildAcpSystemPrompt(prompts: Prompts, sections?: Partial<PiProm
   return "\nACP context management\n\n" + applySectionOverrides(filled, sanitized as Record<string, SectionOverride>).join("\n\n") + "\n";
 }
 
-export const ACP_DELEGATE_PROMPT = `
+export function acpDelegatePrompt(blocking: "allow" | "refuse"): string {
+  const fetchParagraph = blocking === "refuse"
+    ? `This session may run acp_delegate tasks in the background. There is NO status tool and NO blocking wait (delegate.blocking: "refuse"): acp_delegate_wait returns at once for a run that has not finished, and async=false also runs in the background (in one-shot sessions (print/json) it stays synchronous). Do NOT wait or poll; continue other work, and the completion notification delivers each result.`
+    : `This session may run acp_delegate tasks in the background. There is NO status tool — the only way to fetch a delegate's result is acp_delegate_wait({ runId }), which BLOCKS until the run finishes or its timeout elapses. Do NOT poll; a single wait call either returns the result or times out (in which case a completion notification is still injected when the run finishes).`;
+  return `
 ACP_DELEGATE NOTIFICATIONS
 
-This session may run acp_delegate tasks in the background. There is NO status tool — the only way to fetch a delegate's result is acp_delegate_wait({ runId }), which BLOCKS until the run finishes or its timeout elapses. Do NOT poll; a single wait call either returns the result or times out (in which case a completion notification is still injected when the run finishes).
+${fetchParagraph}
 
 When a background delegate finishes, an automated completion notification is injected into the chat. These notifications:
 - Begin with a header like \`[acp_delegate completed] **<agent>** (runId \`<id>\`, exit <code>)\`. Failed runs use \`[acp_delegate FAILED ⚠️]\` instead. All are clearly marked as automated system notifications, NOT user messages.
@@ -111,3 +115,6 @@ When a background delegate finishes, an automated completion notification is inj
 - A FAILED ⚠️ notification means that delegate produced NO usable result — its work is missing from yours. Before wrapping up (especially a multi-delegate review or verification pass), account for every dispatched runId and decide whether to re-dispatch the failed ones.
 - Occasionally a "Recovery notice" is appended to a delegate notification or a delegate tool result: an earlier notification could not be delivered, so its result is delivered there instead. Treat it exactly like the original notification.
 `;
+}
+
+export const ACP_DELEGATE_PROMPT = acpDelegatePrompt("allow");

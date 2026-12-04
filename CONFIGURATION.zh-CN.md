@@ -146,10 +146,11 @@
 | `delegate.forceEnable` | boolean | `false` | 🟢 ACTIVE | 检测到**项目级** `pi-subagents` 安装时仍保留 `acp_delegate`（默认：自动停用；仅用户级安装只记警告日志）。可被 `PI_ACP_DELEGATE_FORCE_ENABLE` 覆盖。 |
 | `delegate.displayUsage` | string | `"separate"` | 🟢 ACTIVE | 控制 delegate 子代理的 token 用量如何报回主会话。 |
 | `delegate.maxDepth` | number | `2` | 🟢 ACTIVE | `acp_delegate` 最大嵌套深度（主会话 = 深度 0；处于该深度的会话成为叶子，不能再委派）。设为 `1` 可禁止 delegate 再嵌套。 |
-| `delegate.syncTimeoutMinutes` | number | `5` | 🟢 ACTIVE | **同步** `acp_delegate` 调用的硬超时（分钟）。`0` / `null` 禁用。 |
+| `delegate.syncTimeoutMinutes` | number | `5` | 🟢 ACTIVE | **同步** `acp_delegate` 调用的硬超时（分钟）。`0` / `null` 禁用。`delegate.blocking: "refuse"` 下不使用，此时 `async: false` 按异步限制运行；print 与 json 宿主例外，仍同步运行并使用此超时。 |
 | `delegate.idleTimeoutMinutes` | number | `5` | 🟢 ACTIVE | 异步 delegate 子进程的闲置看门狗——无输出超过该时长即强制结束。`0` / `null` 禁用。 |
 | `delegate.asyncTimeoutMinutes` | number | `30` | 🟢 ACTIVE | 异步 delegate 子进程的绝对硬上限（分钟）。`0` / `null` 禁用。 |
 | `delegate.maxConcurrent` | number | unlimited | 🟢 ACTIVE | 同时运行的后台（`async`）delegate 上限；超出的启动按 FIFO 排队，有空位时自动开始。`1` = 强制串行。可被 `PI_ACP_DELEGATE_MAX_CONCURRENT` 覆盖。 |
+| `delegate.blocking` | `"allow"` \| `"refuse"` | `"allow"` | 🟢 ACTIVE | `"refuse"` 关闭阻塞等待：对未完成 run 的 `acp_delegate_wait` 立即返回，`async: false` 改在后台运行，结果由完成通知送达。 |
 | `delegate.thinkingLevel` | string | _（未设置）_ | 🟢 ACTIVE | delegate 全局默认 thinking level（per-call > 角色 > 全局 > Pi 默认）。 |
 | `delegate.agents` | object | _（未设置）_ | 🟢 ACTIVE | 按角色配置默认模型 + thinking level，以角色名为键。 |
 | `delegate.fleetShortcut` | string | `ctrl+alt+d` | 🟢 ACTIVE | `acp_delegate` fleet inspector 的 TUI 快捷键；设为 `""` 可关闭注册。 |
@@ -385,7 +386,14 @@
 - **默认值：** unlimited（不限制并发）
 - **状态：** 🟢 ACTIVE
 - **环境变量覆盖：** `PI_ACP_DELEGATE_MAX_CONCURRENT`（优先于本键）
-- **说明：** 限制**同时运行**的后台（`async: true`）delegate 数量。达到上限后，后续启动进入 FIFO 队列，有空位时自动开始——不会丢弃，只是排队等待。设为 `1` 可强制严格串行执行（适合低性能机器上并行子代理争抢 CPU 而超时的场景）。同步（`async: false`）调用始终立即运行，不受此上限影响。无效值（非整数或 `< 1`）会带警告回退到 unlimited，而不是让会话失败。仅在 `delegate.enabled` 为 `true` 时有意义。
+- **说明：** 限制**同时运行**的后台（`async: true`）delegate 数量。达到上限后，后续启动进入 FIFO 队列，有空位时自动开始——不会丢弃，只是排队等待。设为 `1` 可强制严格串行执行（适合低性能机器上并行子代理争抢 CPU 而超时的场景）。同步（`async: false`）调用始终立即运行，不受此上限影响；例外是 `delegate.blocking: "refuse"`，此时它们改在后台运行并计入此上限。无效值（非整数或 `< 1`）会带警告回退到 unlimited，而不是让会话失败。仅在 `delegate.enabled` 为 `true` 时有意义。
+
+### `delegate.blocking`
+
+- **类型：** `"allow"` | `"refuse"`
+- **默认值：** `"allow"`
+- **状态：** 🟢 ACTIVE
+- **说明：** 父 agent 能否阻塞等待 delegate。`"allow"` 保持现有行为。设为 `"refuse"` 时，对尚未完成的 run 调用 `acp_delegate_wait` 会立即返回拒绝信息，且不注册等待者，因此该 run 的完成通知保持有效并送达结果。对已完成 run 的等待仍返回结果。`"refuse"` 下 `async: false` 同样改在后台运行，因为同步调用本身就是阻塞等待；这类 run 计入 `delegate.maxConcurrent`，使用 `delegate.asyncTimeoutMinutes`（或单次调用的 `timeoutMinutes`）与 `delegate.idleTimeoutMinutes`，而不是 `delegate.syncTimeoutMinutes`，且父回合被中止时继续运行（用 `acp_delegate_cancel` 停止）。print 与 json 宿主仍同步运行 delegate，因为它们收不到之后的通知。其他值回退为 `"allow"` 并记录 `delegate-config-invalid` 警告。仅在 `delegate.enabled` 为 `true` 时有效。
 
 ### `delegate.thinkingLevel`
 

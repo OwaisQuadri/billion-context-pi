@@ -87,6 +87,7 @@ export interface DelegateConfig {
    *  saw the result, so re-injecting it would only waste context.
    *  "always" — always inject the notification (previous behavior). */
   notifyIfRead?: "skip" | "always";
+  blocking?: "allow" | "refuse";
   /** Keybinding for the interactive TUI shortcut that opens the acp_delegate
    *  fleet inspector (live list + transcript). Default: "ctrl+alt+d". Set to
    *  "" (empty string) to disable keyboard registration entirely — the
@@ -118,6 +119,7 @@ export interface DelegatePolicy {
   /** Whether to suppress the completion notification when the model already
    *  read the result file after the run finished. Always resolved ("skip" default). */
   notifyIfRead: "skip" | "always";
+  blocking: "allow" | "refuse";
   /** Resolved TUI shortcut for the fleet inspector ("" = registration disabled). */
   fleetShortcut: string;
 }
@@ -132,6 +134,7 @@ export const DEFAULT_DELEGATE_POLICY: DelegatePolicy = {
   asyncTimeoutMs: 30 * 60_000,
   maxConcurrent: Infinity,
   notifyIfRead: "skip",
+  blocking: "allow",
   fleetShortcut: DEFAULT_FLEET_SHORTCUT,
 };
 
@@ -410,7 +413,13 @@ export function resolveDelegate(adapter: AdapterConfig): DelegatePolicy {
       hint: "no-output watchdog is off; hung async runs must be cancelled manually via acp_delegate_cancel",
     });
   }
-  return { enabled, forceEnable, displayUsage, maxDepth, syncTimeoutMs, idleMs, asyncTimeoutMs, maxConcurrent, thinkingLevel: cfg.thinkingLevel, agents: cfg.agents, notifyIfRead: cfg.notifyIfRead ?? "skip", fleetShortcut: resolveFleetShortcut(cfg.fleetShortcut) };
+  return { enabled, forceEnable, displayUsage, maxDepth, syncTimeoutMs, idleMs, asyncTimeoutMs, maxConcurrent, thinkingLevel: cfg.thinkingLevel, agents: cfg.agents, notifyIfRead: cfg.notifyIfRead ?? "skip", blocking: resolveBlocking(cfg.blocking), fleetShortcut: resolveFleetShortcut(cfg.fleetShortcut) };
+}
+
+function resolveBlocking(value: unknown): "allow" | "refuse" {
+  if (value === "allow" || value === "refuse") return value;
+  if (value !== undefined) logWarn("config", { event: "delegate-config-invalid", field: "blocking", value: String(value), fallback: "allow" });
+  return "allow";
 }
 
 /** Resolve the fleet-inspector TUI shortcut: a string passes through verbatim

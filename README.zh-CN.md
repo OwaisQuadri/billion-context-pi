@@ -135,7 +135,7 @@ billion-context-pi 面向 **Pi** 编码代理(`@earendil-works/pi-coding-agent`)
 | `acp_status` | 显示上下文用量、已压缩块、可压缩范围 |
 | `acp_rule` | 记录一条简短、原则性的提醒,穿越压缩保留(可选:`"rules": true`) |
 | `acp_delegate` | 为某个任务派生一个干净上下文的子代理(审查 / 调研 / 实现 / 规划 / 建议) |
-| `acp_delegate_wait` | 阻塞等待委派任务完成(返回结果,否则超时) |
+| `acp_delegate_wait` | 阻塞等待委派任务完成(返回结果,否则超时)。`delegate.blocking: "refuse"` 下对未完成的任务立即返回 |
 | `acp_delegate_cancel` | 按 runId 取消正在运行的委派任务 |
 
 `acp_delegate*` 四个工具是可选的:如果你自带子代理扩展,一个 `acp.json` 键即可关闭 —— 见下文*改用你自己的子代理*。`acp_rule` 同样是可选项 —— 默认关闭,在 `acp.json` 中设置 `"rules": true` 启用。
@@ -159,6 +159,7 @@ Worker 运行在 Pi 的完整默认工具集上 - 不应用 `--tools` 白名单,
 委派的完整结果保存到文件(`$TMPDIR/acp-delegate/<runId>.out`,默认 `/tmp/acp-delegate/<runId>.out`);工具结果和注入通知只携带**任务标题 + 文件路径**(无预览)- 需要细节时用 `read` 读取。这让父上下文保持精简。
 
 - **交互(TUI)与 RPC 模式**:`async:true`(默认)在后台运行子进程;完成时一条简短通知注入到聊天框。
+- **不阻塞等待**(可选):在 `acp.json` 中设置 `delegate: { blocking: "refuse" }`,父代理不再阻塞等待委派任务。对未完成任务的 `acp_delegate_wait` 立即返回,`async:false` 同样在后台运行,结果由完成通知送达。见 [CONFIGURATION.zh-CN.md](./CONFIGURATION.zh-CN.md#delegateblocking)。
 - **Print / JSON 模式**(`pi -p`、SDK):`async:true` 自动降级为**同步** — 结果在同一轮作为工具结果返回(父进程一轮后即退出,后台注入会丢失)。
 
 在**交互 TUI** 中,异步运行还会在编辑器下方显示一个实时状态 widget(角色、已运行秒数、任务预览),让你随时知道什么在跑、跑了多久。RPC/print/JSON 模式自动禁用。

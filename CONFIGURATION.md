@@ -147,10 +147,11 @@ All keys below are currently **ACTIVE**.
 | `delegate.forceEnable` | boolean | `false` | 🟢 ACTIVE | Keep `acp_delegate` active even when a **project-scope** `pi-subagents` install is detected (default: auto stand-down; a user-scope-only install just logs a warning). Overridden by `PI_ACP_DELEGATE_FORCE_ENABLE`. |
 | `delegate.displayUsage` | string | `"separate"` | 🟢 ACTIVE | Controls how delegate sub-agent token usage is reported. |
 | `delegate.maxDepth` | number | `2` | 🟢 ACTIVE | Max nesting depth for `acp_delegate` (main session = depth 0; a session *at* this depth is a leaf and cannot delegate again). Set `1` so delegates never nest. |
-| `delegate.syncTimeoutMinutes` | number | `5` | 🟢 ACTIVE | Hard timeout for **synchronous** `acp_delegate` calls, in minutes. `0` / `null` disables it. |
+| `delegate.syncTimeoutMinutes` | number | `5` | 🟢 ACTIVE | Hard timeout for **synchronous** `acp_delegate` calls, in minutes. `0` / `null` disables it. Not used under `delegate.blocking: "refuse"`, where `async: false` runs under the async limits, except on print and JSON hosts, which still run it synchronously under this timeout. |
 | `delegate.idleTimeoutMinutes` | number | `5` | 🟢 ACTIVE | Idle watchdog for async delegate children — force-finish after this many minutes without output. `0` / `null` disables it. |
 | `delegate.asyncTimeoutMinutes` | number | `30` | 🟢 ACTIVE | Absolute hard limit for async delegate children, in minutes. `0` / `null` disables it. |
 | `delegate.maxConcurrent` | number | unlimited | 🟢 ACTIVE | Max background (`async`) delegates running at once; extra launches queue FIFO and start as slots free. `1` = forced serial. Overridden by `PI_ACP_DELEGATE_MAX_CONCURRENT`. |
+| `delegate.blocking` | `"allow"` \| `"refuse"` | `"allow"` | 🟢 ACTIVE | `"refuse"` turns off blocking waits: `acp_delegate_wait` on an unfinished run returns at once, `async: false` runs in the background, and the completion notification delivers the result. |
 | `delegate.thinkingLevel` | string | _(unset)_ | 🟢 ACTIVE | Global default thinking level for delegates (per-call > role > global > Pi default). |
 | `delegate.agents` | object | _(unset)_ | 🟢 ACTIVE | Per-role default model + thinking level, keyed by role name. |
 | `delegate.fleetShortcut` | string | `ctrl+alt+d` | 🟢 ACTIVE | TUI shortcut for the `acp_delegate` fleet inspector; set `""` to disable registration. |
@@ -389,7 +390,14 @@ The `delegate` sub-object controls the `acp_delegate` sub-agent tool family (`ac
 - **Default:** unlimited (no concurrency cap)
 - **Status:** 🟢 ACTIVE
 - **Environment override:** `PI_ACP_DELEGATE_MAX_CONCURRENT` (takes precedence over this key)
-- **Description:** Caps how many background (`async: true`) delegates run **at the same time**. When the limit is reached, further launches are held in a FIFO queue and start automatically as soon as a slot frees, so nothing is dropped — they just wait their turn. Set `1` to force strictly serial execution (useful on low-power machines where parallel sub-agents contend for CPU and time out). Sync (`async: false`) calls always run immediately and are not affected by this cap. Invalid values (non-integers or `< 1`) fall back to unlimited with a warning rather than failing the session. Only meaningful when `delegate.enabled` is `true`.
+- **Description:** Caps how many background (`async: true`) delegates run **at the same time**. When the limit is reached, further launches are held in a FIFO queue and start automatically as soon as a slot frees, so nothing is dropped — they just wait their turn. Set `1` to force strictly serial execution (useful on low-power machines where parallel sub-agents contend for CPU and time out). Sync (`async: false`) calls always run immediately and are not affected by this cap, except under `delegate.blocking: "refuse"`, where they run in the background and count toward it. Invalid values (non-integers or `< 1`) fall back to unlimited with a warning rather than failing the session. Only meaningful when `delegate.enabled` is `true`.
+
+### `delegate.blocking`
+
+- **Type:** `"allow"` | `"refuse"`
+- **Default:** `"allow"`
+- **Status:** 🟢 ACTIVE
+- **Description:** Whether the parent agent can block on a delegate. `"allow"` keeps the current behavior. With `"refuse"`, `acp_delegate_wait` on a run that has not finished returns at once with a refusal and does not register a waiter, so the run's completion notification stays active and delivers the result. A wait on a finished run still returns its result. `async: false` also runs in the background under `"refuse"`, because a sync call is a blocking wait; such runs count toward `delegate.maxConcurrent`, use `delegate.asyncTimeoutMinutes` (or the per-call `timeoutMinutes`) and `delegate.idleTimeoutMinutes` instead of `delegate.syncTimeoutMinutes`, and keep running when the parent turn is aborted (stop them with `acp_delegate_cancel`). Print and JSON hosts still run delegates synchronously, because they cannot receive a later notification. Any other value falls back to `"allow"` with a `delegate-config-invalid` warning. Only meaningful when `delegate.enabled` is `true`.
 
 ### `delegate.thinkingLevel`
 

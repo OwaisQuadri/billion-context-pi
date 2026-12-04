@@ -129,6 +129,12 @@ test("resolveDelegate: notifyIfRead always is honored, skip is the default", () 
   assert.equal(resolveDelegate({ delegate: { enabled: true } }).notifyIfRead, "skip");
 });
 
+test("resolveDelegate: blocking refuse is honored, allow is the default and the fallback", () => {
+  assert.equal(resolveDelegate({ delegate: { blocking: "refuse" } }).blocking, "refuse");
+  assert.equal(resolveDelegate({ delegate: { enabled: true } }).blocking, "allow");
+  assert.equal(resolveDelegate({ delegate: { blocking: "never" as never } }).blocking, "allow");
+});
+
 test("resolveDelegate: object with enabled + displayUsage", () => {
   const r = resolveDelegate({ delegate: { enabled: false, displayUsage: "merged" } });
   assert.equal(r.enabled, false);
