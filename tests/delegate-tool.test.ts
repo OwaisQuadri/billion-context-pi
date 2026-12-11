@@ -712,6 +712,52 @@ test("async delegate with missing cwd injects FAILED instead of crashing the hos
   await rm(outFile, { force: true });
 });
 
+async function runFakeChild(script: string, waitMs: number): Promise<string[]> {
+  const sent: string[] = [];
+  const pi = { sendUserMessage: (t: string) => sent.push(t) } as unknown as Parameters<typeof makeDelegateTool>[0];
+  const scriptFile = join(tmpdir(), `acp-fake-child-${Date.now()}.mjs`);
+  await writeFile(scriptFile, script, "utf8");
+  const prev = process.env.PI_CLI_PATH;
+  process.env.PI_CLI_PATH = scriptFile;
+  try {
+    const ctx = { ...mockCtx("pi"), mode: "tui", cwd: tmpdir() } as unknown as ExtensionContext;
+    await makeDelegateTool(pi).execute("tc-signal", { agent: "worker", task: "signal stop", cwd: tmpdir(), async: true }, undefined, undefined, ctx);
+    const deadline = Date.now() + waitMs;
+    while (!sent.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  } finally {
+    if (prev === undefined) delete process.env.PI_CLI_PATH;
+    else process.env.PI_CLI_PATH = prev;
+    await rm(scriptFile, { force: true });
+  }
+  return sent;
+}
+
+const REPLY_LINE = `${JSON.stringify({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "partial work" } })}\n`;
+const SETTLED_LINE = `${JSON.stringify({ type: "agent_settled" })}\n`;
+
+test("a child that an outside SIGTERM stops before it settles injects FAILED, not completed", async () => {
+  const sent = await runFakeChild(
+    `process.stdout.write(${JSON.stringify(REPLY_LINE)}, () => process.kill(process.pid, "SIGTERM"));\nsetInterval(() => {}, 1000);\n`,
+    8000,
+  );
+  assert.equal(sent.length, 1, `one injected message, got ${JSON.stringify(sent)}`);
+  assert.match(sent[0]!, /^\[acp_delegate FAILED ⚠️\]/);
+  assert.ok(sent[0]!.includes("exit SIGTERM, sent by a process outside the extension; the result file has the reply text"), sent[0]);
+});
+
+test("a child that the settled-grace watchdog stops keeps completed and names the watchdog", async () => {
+  const sent = await runFakeChild(
+    `process.stdout.write(${JSON.stringify(REPLY_LINE + SETTLED_LINE)});\nsetInterval(() => {}, 1000);\n`,
+    20000,
+  );
+  assert.equal(sent.length, 1, `one injected message, got ${JSON.stringify(sent)}`);
+  assert.match(sent[0]!, /^\[acp_delegate completed\]/);
+  assert.ok(
+    sent[0]!.includes("exit SIGTERM, sent by the watchdog after the agent finished (agent settled but process did not exit); the result file has the reply text"),
+    sent[0],
+  );
+});
+
 // ─── session flags: pi persists, omp does not (#235) ────────────────────────
 
 test("buildChildArgs pi host uses --session with a deterministic path (no --no-session)", async () => {
