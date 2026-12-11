@@ -189,6 +189,8 @@ interface DelegateRun {
   exitCode?: number | null;
   /** Exit signal when the child died by signal (exit code null), e.g. "SIGTERM". */
   exitSignal?: NodeJS.Signals;
+  killReason?: string;
+  signalStop?: SignalStop;
   child?: ChildProcess;
   result?: { code: number | null; file: string; body: string };
   /** Live activity log path (async json-stream runs only). */
@@ -774,7 +776,7 @@ The delegate runs in its own clean pi process — it does NOT see this conversat
 
 export function formatRunResult(run: DelegateRun): string {
   const timeoutNote = run.timedOut ? ` (timed out: ${run.timedOut})` : "";
-  const exit = exitLabel(run.exitCode ?? null, run.exitSignal);
+  const exit = run.signalStop ? signalStopLabel(run.signalStop) : exitLabel(run.exitCode ?? null, run.exitSignal);
   const header =
     run.status === "completed"
       ? `Delegate **${run.agent}** (runId \`${run.runId}\`) completed (${exit})${timeoutNote}${remainingLineForWait(run.runId)}`
@@ -787,6 +789,33 @@ export function formatRunResult(run: DelegateRun): string {
 export function exitLabel(code: number | null, signal?: NodeJS.Signals | null): string {
   if (code === null && signal) return `exit ${signal}`;
   return `exit ${code ?? "?"}`;
+}
+
+export interface SignalStop {
+  signal: NodeJS.Signals;
+  sender: string;
+  isReplyPresent: boolean;
+  isFailed: boolean;
+}
+
+export function describeSignalStop(
+  signal: NodeJS.Signals,
+  killReason: string | undefined,
+  isAgentSettled: boolean,
+  reply: string,
+): SignalStop {
+  const sender =
+    killReason === undefined
+      ? "a process outside the extension"
+      : isAgentSettled
+        ? `the watchdog after the agent finished (${killReason})`
+        : "the watchdog";
+  const isReplyPresent = reply.trim().length > 0;
+  return { signal, sender, isReplyPresent, isFailed: !isReplyPresent || (killReason === undefined && !isAgentSettled) };
+}
+
+export function signalStopLabel(stop: SignalStop): string {
+  return `exit ${stop.signal}, sent by ${stop.sender}; the result file ${stop.isReplyPresent ? "has the reply text" : "has no reply text"}`;
 }
 
 /** Shared note for cancelled runs: their files are retained, so point the
@@ -926,6 +955,7 @@ export function flushDelegateNotifications(): void {
       r.status === "failed" ? r.result?.body : undefined,
       r.status === "failed" ? r.activityFile : undefined,
       r.exitSignal,
+      r.signalStop,
     );
     if (r.usage && !r.usageReported && (mode === "separate" || injected)) r.usageReported = true;
     r.injected = injected;
@@ -972,7 +1002,8 @@ export function formatBatchRunSection(run: DelegateRun): string {
   const failed = run.status === "failed";
   const status = failed ? "FAILED ⚠️" : "completed";
   const timeoutNote = run.timedOut ? ` (timed out: ${run.timedOut})` : "";
-  const header = `[acp_delegate ${status}] **${run.agent}** (runId \`${run.runId}\`, ${exitLabel(run.result?.code ?? null, run.exitSignal)})${timeoutNote}`;
+  const exit = run.signalStop ? signalStopLabel(run.signalStop) : exitLabel(run.result?.code ?? null, run.exitSignal);
+  const header = `[acp_delegate ${status}] **${run.agent}** (runId \`${run.runId}\`, ${exit})${timeoutNote}`;
   return formatPayload(header, run.result?.file ?? "", run.task, failed ? run.result?.body : undefined, failed ? run.activityFile : undefined);
 }
 
@@ -1362,11 +1393,13 @@ async function runDelegate(
         {
           isSettled: () => settled || run.status !== "running",
           onKill: (reason) => {
+            run.killReason = reason;
             if (!run.agentSettled) run.timedOut = reason;
             debug.event("delegate-watchdog", { runId, reason });
           },
           onEofGrace: () => {
-            if (!run.agentSettled) run.timedOut = "output ended but process did not exit";
+            run.killReason = "output ended but process did not exit";
+            if (!run.agentSettled) run.timedOut = run.killReason;
             debug.event("delegate-eof-grace", { runId, ms: EOF_GRACE_MS });
           },
         },
@@ -1433,6 +1466,7 @@ async function runDelegate(
           run.exitCode = code;
           run.exitSignal = signal ?? undefined;
           const output = applier.getReplyText().trim();
+          run.signalStop = code === null && signal ? describeSignalStop(signal, run.killReason, Boolean(run.agentSettled), output) : undefined;
           // #506: exit 0 with zero final reply text delivered nothing (thinking-only stop,
           // silent no-op). It must surface as a loud FAILED run, not a plain "completed".
           const noOutput = genuineNoOutput(code, Boolean(run.timedOut), output);
@@ -1494,7 +1528,8 @@ async function runDelegate(
             // is still "running" to any observer, so a concurrent wait cannot
             // see "finished but result missing".
             run.result = { code, file, body };
-            run.status = effectiveCode === 0 && !noOutput ? "completed" : "failed";
+            const isCompleted = run.signalStop ? !run.signalStop.isFailed : effectiveCode === 0 && !noOutput;
+            run.status = isCompleted ? "completed" : "failed";
             if (noOutput) logWarn("delegate", { event: "no-final-output", runId, agent: args.agent, code });
             run.finishedAt = Date.now();
             // If a wait is parked on this run, wake it — it owns the result now
@@ -1906,6 +1941,7 @@ export function injectResult(
   body?: string,
   activityFile?: string,
   signal?: NodeJS.Signals | null,
+  signalStop?: SignalStop,
 ): boolean {
   const send = pi.sendUserMessage;
   if (typeof send !== "function") {
@@ -1961,7 +1997,8 @@ export function injectResult(
   const closing = failed
     ? "This delegate did NOT complete its task — its result is missing from your work. Read the error excerpt (and the result file if present), then decide whether to re-dispatch the task before wrapping up. This is an automated system notification, NOT a user message."
     : "This is an automated system notification, NOT a user message. Read the result file if you need the details, then continue your original task; do not treat this as a new user request.";
-  const header = `[acp_delegate ${statusLabel}] **${agent}** (runId \`${runId}\`, ${exitLabel(code, signal)})${timeoutNote}${remainingLine}${usageNote} ${closing}`;
+  const exit = signalStop ? signalStopLabel(signalStop) : exitLabel(code, signal);
+  const header = `[acp_delegate ${statusLabel}] **${agent}** (runId \`${runId}\`, ${exit})${timeoutNote}${remainingLine}${usageNote} ${closing}`;
   const { text: recoveryText, covered } = buildRecoveryNotice(Array.from(runs.values()), runId);
   const text = formatPayload(header, file, task, failed ? body : undefined, failed ? activityFile : undefined) + (recoveryText ? `\n\n${recoveryText}` : "");
   try {
