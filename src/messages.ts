@@ -1,5 +1,6 @@
 import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { COMPRESS_TOOL_NAME, defaultCountTokens, type CompressionBlock, type CoreMessage } from "acp-kernel";
+import { sanitizeSummary } from "./summary-sanitize.js";
 import { rewriteTagTokens } from "./tag-tokens.js";
 import type { TurnBoundaryEntry } from "./turn-boundary.js";
 
@@ -401,10 +402,17 @@ function kernelArgsFrom(kernelText: string | undefined): Record<string, unknown>
   return parsed as Record<string, unknown>;
 }
 
-export const STORED_SUMMARY_MARKER_PREFIX = "[summary stored";
+export const SUMMARY_MARKER_PREFIX = "[summary ";
+
+export const NOT_STORED_SUMMARY_MARKER = `${SUMMARY_MARKER_PREFIX}not stored · this compress call made no block]`;
 
 export function storedSummaryMarker(chars: number, blockId: string): string {
-  return `${STORED_SUMMARY_MARKER_PREFIX} · ${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
+  return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
+}
+
+export function refoldSummaryMarker(chars: number, blockIds: string[]): string {
+  const first = blockIds[0];
+  return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · refold of ${blockIds.join(", ")} · full text in block ${first} summary; decompress ${first}]`;
 }
 
 function charCount(text: string): number {
@@ -446,10 +454,15 @@ function markStubbedSummaries(
     if (key !== undefined && typeof summary === "string") fullSummaryByKey.set(key, summary);
   }
   const activeBlocks = blocks.filter((block) => block.active);
+  const isOrphanCall = !blocks.some((block) => block.compressCallId === callId);
   const markerFor = (key: string, full: string): string | undefined => {
     const own = activeBlocks.find((block) => block.compressCallId === callId && `${block.startRef}::${block.endRef}` === key);
     if (own) return storedSummaryMarker(charCount(own.summary), own.blockId);
-    return undefined;
+    if (!isOrphanCall) return undefined;
+    const stored = sanitizeSummary(full).text;
+    const targets = activeBlocks.filter((block) => block.summary === stored);
+    if (targets.length === 0) return NOT_STORED_SUMMARY_MARKER;
+    return refoldSummaryMarker(charCount(stored), targets.map((block) => block.blockId));
   };
   let isMarked = false;
   const marked = entries.map((entry) => {

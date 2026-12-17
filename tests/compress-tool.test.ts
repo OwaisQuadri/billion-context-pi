@@ -4,6 +4,7 @@ import { readFile, rm } from "node:fs/promises";
 import type { CompressionBlock, CompressionState } from "acp-kernel";
 import { createAcpExtension } from "../src/index.js";
 import { blockSpanLabel, compressPanelBlocks, isCompressNoopText, isCompressSuccessText, summaryFingerprintLine } from "../src/compress-tool.js";
+import { NOT_STORED_SUMMARY_MARKER } from "../src/messages.js";
 import { tmpPath } from "./tmp-path.js";
 
 // ─── helpers (mirror decompress-tool.test.ts) ──────────────────────────────
@@ -567,6 +568,7 @@ test("compress refuses a stub-shaped summary, stores nothing, and a full retry s
     (e: Error) => /m00001\.\.m00001/.test(e.message) && /shown shortened in the history/.test(e.message) && /full, self-contained summary/.test(e.message),
   );
   await assert.rejects(run("tc2", { startId: "m00001", endId: "m00001", summary: "[summary stored · 1900 chars · full text in block b1 summary; decompress b1]" }));
+  await assert.rejects(run("tc2b", { startId: "m00001", endId: "m00001", summary: NOT_STORED_SUMMARY_MARKER }));
   assert.equal(await storedBlockCount(stateFile), 0, "refused call must store no block");
 
   const ok = await run("tc3", { startId: "m00001", endId: "m00001", summary: "中".repeat(300) });

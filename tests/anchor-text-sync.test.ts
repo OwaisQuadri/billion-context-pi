@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coreOutToAgentMessages, storedSummaryMarker } from "../src/messages.js";
+import { NOT_STORED_SUMMARY_MARKER, coreOutToAgentMessages, storedSummaryMarker } from "../src/messages.js";
 import type { CompressionBlock, CoreMessage } from "acp-kernel";
 import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
@@ -276,4 +276,14 @@ test("marker counts the stored block summary of each range, not the raw argument
     "[summary stored · 450 chars · full text in block b1 summary; decompress b1]",
     "[summary stored · 300 chars · full text in block b2 summary; decompress b2]",
   ]);
+});
+
+test("cut-off summary of a call that made no block renders the not-stored marker", () => {
+  const args = singleCall("compress", compressArgs(), kernelStubbedText(), []);
+  assert.deepEqual(summariesOf(args), [NOT_STORED_SUMMARY_MARKER]);
+});
+
+test("cut-off summary of a refold call points to the block that holds its summary", () => {
+  const args = singleCall("compress", compressArgs(), kernelStubbedText(), [blockFor("tc0")]);
+  assert.deepEqual(summariesOf(args), ["[summary stored · 600 chars · refold of b1 · full text in block b1 summary; decompress b1]"]);
 });
