@@ -566,7 +566,7 @@ test("compress refuses a stub-shaped summary, stores nothing, and a full retry s
     run("tc1", { startId: "m00001", endId: "m00001", summary: stub }),
     (e: Error) => /m00001\.\.m00001/.test(e.message) && /shown shortened in the history/.test(e.message) && /full, self-contained summary/.test(e.message),
   );
-  await assert.rejects(run("tc2", { startId: "m00001", endId: "m00001", summary: "[summary stored · 1900 chars · see compress result]" }));
+  await assert.rejects(run("tc2", { startId: "m00001", endId: "m00001", summary: "[summary stored · 1900 chars · full text in block b1 summary; decompress b1]" }));
   assert.equal(await storedBlockCount(stateFile), 0, "refused call must store no block");
 
   const ok = await run("tc3", { startId: "m00001", endId: "m00001", summary: "中".repeat(300) });
@@ -586,4 +586,25 @@ test("compress refuses a far-too-short summary of a large range but accepts it f
 
   const ok = await run("tc2", { startId: "m00001", endId: "m00001", summary: SHORT });
   assert.ok(compressPanelBlocks(ok) === 1, `short summary of a small range must pass: ${ok}`);
+});
+
+test("compress refuses a stub that ends in an escaped ellipsis", async () => {
+  const { stateFile, run } = await shapeGuardSetup("pai-acp-compress-escaped-stub-guard.session.json");
+  const stub = "Explored the config loader and found ".padEnd(194, "x") + "\\u2026";
+
+  await assert.rejects(run("tc1", { startId: "m00001", endId: "m00001", summary: stub }), /shown shortened in the history/);
+  assert.equal(await storedBlockCount(stateFile), 0, "refused call must store no block");
+});
+
+test("block-range condense: an honest short summary passes the size rule and a stub is refused", async () => {
+  const { stateFile, run } = await shapeGuardSetup("pai-acp-compress-condense-guard.session.json");
+  assert.equal(compressPanelBlocks(await run("tc1", { startId: "m00001", endId: "m00002", summary: "中".repeat(300) })), 1);
+  assert.equal(compressPanelBlocks(await run("tc2", { startId: "m00003", endId: "m00004", summary: "中".repeat(300) })), 1);
+
+  const stub = "Condensed the loader work: ".padEnd(199, "x") + "\u2026";
+  await assert.rejects(run("tc3", { startId: "b1", endId: "b2", summary: stub }), /b1\.\.b2/);
+  assert.equal(await storedBlockCount(stateFile), 2, "refused condense must store no block");
+
+  const ok = await run("tc4", { startId: "b1", endId: "b2", summary: "Read four config files; the loader ignores unknown keys silently." });
+  assert.equal(compressPanelBlocks(ok), 1, `honest short condense of a block range over 20K tokens must pass: ${ok}`);
 });
