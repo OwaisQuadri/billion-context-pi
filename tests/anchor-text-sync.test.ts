@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NOT_STORED_SUMMARY_MARKER, coreOutToAgentMessages, storedSummaryMarker } from "../src/messages.js";
+import { INACTIVE_SUMMARY_MARKER, coreOutToAgentMessages, storedSummaryMarker } from "../src/messages.js";
 import type { CompressionBlock, CoreMessage } from "acp-kernel";
 import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
@@ -240,9 +240,9 @@ test("uncut summary of at most 200 chars that ends in an ellipsis is not marked"
   assert.equal(singleCall("compress", args, JSON.stringify(args)), args);
 });
 
-test("cut-off summary without an active block for its range keeps the kernel text and claims no stored block", () => {
+test("cut-off summary without an active block for its range renders the inactive marker", () => {
   const args = singleCall("compress", compressArgs(), kernelStubbedText(), [{ ...blockFor("tc1"), active: false }]);
-  assert.equal((args as { content: Array<{ summary: string }> }).content[0]!.summary, STUB_SUMMARY);
+  assert.equal((args as { content: Array<{ summary: string }> }).content[0]!.summary, INACTIVE_SUMMARY_MARKER);
 });
 
 function summariesOf(args: unknown): string[] {
@@ -278,12 +278,34 @@ test("marker counts the stored block summary of each range, not the raw argument
   ]);
 });
 
-test("cut-off summary of a call that made no block renders the not-stored marker", () => {
+test("cut-off summary of a call that made no block renders the inactive marker", () => {
   const args = singleCall("compress", compressArgs(), kernelStubbedText(), []);
-  assert.deepEqual(summariesOf(args), [NOT_STORED_SUMMARY_MARKER]);
+  assert.deepEqual(summariesOf(args), [INACTIVE_SUMMARY_MARKER]);
 });
 
-test("cut-off summary of a refold call points to the block that holds its summary", () => {
-  const args = singleCall("compress", compressArgs(), kernelStubbedText(), [blockFor("tc0")]);
-  assert.deepEqual(summariesOf(args), ["[summary stored · 600 chars · refold of b1 · full text in block b1 summary; decompress b1]"]);
+test("failed call retried with the same summary names the retry's block as same text, not as a refold", () => {
+  const args = singleCall("compress", compressArgs(), kernelStubbedText(), [blockFor("tc2")]);
+  assert.deepEqual(summariesOf(args), ["[summary stored · 600 chars · same text as block b1 · full text in block b1 summary; decompress b1]"]);
+});
+
+test("refold call whose summary a later refold replaced renders the inactive marker", () => {
+  const args = singleCall("compress", compressArgs(), kernelStubbedText(), [{ ...blockFor("tc0"), summary: "R".repeat(700) }]);
+  assert.deepEqual(summariesOf(args), [INACTIVE_SUMMARY_MARKER]);
+});
+
+test("startRef-keyed multi-range call marks the range whose block is no longer active", () => {
+  const args = {
+    content: [
+      { startRef: "m00001", endRef: "m00009", summary: LONG_SUMMARY },
+      { startRef: "m00010", endRef: "m00019", summary: "T".repeat(900) },
+    ],
+  };
+  const kernelText = JSON.stringify({
+    content: [
+      { startRef: "m00001", endRef: "m00009", summary: STUB_SUMMARY },
+      { startRef: "m00010", endRef: "m00019", summary: "T".repeat(199) + "\u2026" },
+    ],
+  });
+  const blocks = [blockFor("tc1"), { ...blockFor("tc1"), blockId: "b2", summary: "T".repeat(900), startRef: "m00010", endRef: "m00019", active: false }];
+  assert.deepEqual(summariesOf(singleCall("compress", args, kernelText, blocks)), [MARKER_TEXT, INACTIVE_SUMMARY_MARKER]);
 });

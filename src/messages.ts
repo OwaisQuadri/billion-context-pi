@@ -404,15 +404,14 @@ function kernelArgsFrom(kernelText: string | undefined): Record<string, unknown>
 
 export const SUMMARY_MARKER_PREFIX = "[summary ";
 
-export const NOT_STORED_SUMMARY_MARKER = `${SUMMARY_MARKER_PREFIX}not stored · this compress call made no block]`;
+export const INACTIVE_SUMMARY_MARKER = `${SUMMARY_MARKER_PREFIX}not in an active block · full text not shown]`;
 
 export function storedSummaryMarker(chars: number, blockId: string): string {
   return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
 }
 
-export function refoldSummaryMarker(chars: number, blockIds: string[]): string {
-  const first = blockIds[0];
-  return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · refold of ${blockIds.join(", ")} · full text in block ${first} summary; decompress ${first}]`;
+export function sameTextSummaryMarker(chars: number, blockId: string): string {
+  return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · same text as block ${blockId} · full text in block ${blockId} summary; decompress ${blockId}]`;
 }
 
 function charCount(text: string): number {
@@ -455,15 +454,13 @@ function markStubbedSummaries(
     if (key !== undefined && typeof summary === "string") fullSummaryByKey.set(key, summary);
   }
   const activeBlocks = blocks.filter((block) => block.active);
-  const isOrphanCall = !blocks.some((block) => block.compressCallId === callId);
-  const markerFor = (key: string, full: string): string | undefined => {
+  const markerFor = (key: string, full: string): string => {
     const own = activeBlocks.find((block) => block.compressCallId === callId && `${block.startRef}::${block.endRef}` === key);
     if (own) return storedSummaryMarker(charCount(own.summary), own.blockId);
-    if (!isOrphanCall) return undefined;
     const stored = sanitizeSummary(full).text;
-    const targets = activeBlocks.filter((block) => block.summary === stored);
-    if (targets.length === 0) return NOT_STORED_SUMMARY_MARKER;
-    return refoldSummaryMarker(charCount(stored), targets.map((block) => block.blockId));
+    const same = activeBlocks.find((block) => block.summary === stored);
+    if (same) return sameTextSummaryMarker(charCount(stored), same.blockId);
+    return INACTIVE_SUMMARY_MARKER;
   };
   let isMarked = false;
   const marked = entries.map((entry) => {
@@ -472,10 +469,8 @@ function markStubbedSummaries(
     const summary = (entry as { summary?: unknown }).summary;
     const full = fullSummaryByKey.get(key);
     if (typeof summary !== "string" || full === undefined || summary === full || !summary.endsWith("\u2026")) return entry;
-    const marker = markerFor(key, full);
-    if (marker === undefined) return entry;
     isMarked = true;
-    return { ...(entry as object), summary: marker };
+    return { ...(entry as object), summary: markerFor(key, full) };
   });
   if (!isMarked) return compacted;
   return { ...compacted, content: typeof compacted.content === "string" ? JSON.stringify(marked) : marked };
