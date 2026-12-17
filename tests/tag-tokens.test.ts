@@ -38,7 +38,7 @@ function collectOriginals(entries: SessionEntry[]): Map<string, SessionMessageEn
 }
 
 function simulateTurn(entries: SessionEntry[], coreOut: CoreMessage[]): SessionMessageEntry["message"][] {
-  return coreOutToAgentMessages(coreOut, collectOriginals(entries));
+  return coreOutToAgentMessages(coreOut, collectOriginals(entries), []);
 }
 
 function textOf(msg: SessionMessageEntry["message"]): string {

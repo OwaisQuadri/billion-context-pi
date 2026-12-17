@@ -347,7 +347,7 @@ function safeStringify(value: unknown): string {
 export function coreOutToAgentMessages(
   coreOut: CoreMessage[],
   originalById: Map<string, AgentMessage>,
-  blocks: readonly CompressionBlock[] = [],
+  blocks: readonly CompressionBlock[],
 ): AgentMessage[] {
   const out: AgentMessage[] = [];
   const emittedSplit = new Set<string>();
@@ -433,9 +433,10 @@ function rangeEntries(content: unknown): unknown[] | undefined {
 function rangeEntryKey(entry: unknown): string | undefined {
   if (!entry || typeof entry !== "object") return undefined;
   const e = entry as Record<string, unknown>;
-  const start = e.startId ?? e.startRef ?? e.messageId;
-  const end = e.endId ?? e.endRef ?? e.messageId;
-  return typeof start === "string" && typeof end === "string" ? `${start}::${end}` : undefined;
+  const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+  const start = text(e.startRef) ?? text(e.startId) ?? text(e.messageId);
+  const end = text(e.endRef) ?? text(e.endId) ?? text(e.messageId);
+  return start !== undefined && end !== undefined ? `${start}::${end}` : undefined;
 }
 
 function markStubbedSummaries(

@@ -145,7 +145,7 @@ test("no kernel diff: arguments object passes through unchanged (same reference)
     { id: "a", role: "assistant", contentType: "tool-call", toolName: "compress", toolCallId: "tc1", text: JSON.stringify(args) },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, []);
   assert.equal(callsOf(out[0])[0]!.arguments, args, "identity preserved when kernel did not rewrite");
 });
 
@@ -161,7 +161,7 @@ test("unparseable kernel text keeps original arguments", () => {
     { id: "a", role: "assistant", contentType: "tool-call", toolName: "compress", toolCallId: "tc1", text: "no json here" },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, []);
   assert.equal(callsOf(out[0])[0]!.arguments, args, "fail-safe: original args kept");
 });
 
@@ -204,7 +204,7 @@ test("tool-result cores must not overwrite call-args in multi-call reconstructio
     { id: "rB", role: "tool", contentType: "tool-result", toolName: "grep", toolCallId: "tcB", text: JSON.stringify({ matches: ["line42: foo"] }) },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, []);
   const calls = callsOf(out[0]);
   const bash = calls.find((c) => c.name === "bash")!;
   const grep = calls.find((c) => c.name === "grep")!;
