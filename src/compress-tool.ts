@@ -491,7 +491,7 @@ function summaryShapeError(ranges: RangeEntry[], state: CompressionState, messag
     }
   }
   if (problems.length === 0) return undefined;
-  return `Compress refused; nothing was compressed. ${problems.join("; ")}. Earlier compress calls are shown shortened in the history (cut off with "…" or replaced by a "${STORED_SUMMARY_MARKER_PREFIX}…]" marker). Do not copy that shape. Write a full, self-contained summary for each range, then retry the call.`;
+  return `Compress refused; nothing was compressed. ${problems.join("; ")}. Earlier compress calls are shown shortened in the history (cut off with "…" or replaced by a "${STORED_SUMMARY_MARKER_PREFIX}…]" or "${INACTIVE_SUMMARY_MARKER_PREFIX}…]" marker). Do not copy that shape. Write a full, self-contained summary for each range, then retry the call.`;
 }
 
 async function handleCompress(args: CompressArgs, runtime: AcpRuntime, ctx: ExtensionContext, toolCallId?: string, signal?: AbortSignal): Promise<string> {

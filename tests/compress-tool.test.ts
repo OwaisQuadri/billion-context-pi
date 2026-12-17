@@ -4,7 +4,7 @@ import { readFile, rm } from "node:fs/promises";
 import type { CompressionBlock, CompressionState } from "acp-kernel";
 import { createAcpExtension } from "../src/index.js";
 import { blockSpanLabel, compressPanelBlocks, isCompressNoopText, isCompressSuccessText, summaryFingerprintLine } from "../src/compress-tool.js";
-import { INACTIVE_SUMMARY_MARKER } from "../src/messages.js";
+import { INACTIVE_SUMMARY_MARKER, INACTIVE_SUMMARY_MARKER_PREFIX, STORED_SUMMARY_MARKER_PREFIX } from "../src/messages.js";
 import { tmpPath } from "./tmp-path.js";
 
 // ─── helpers (mirror decompress-tool.test.ts) ──────────────────────────────
@@ -565,7 +565,12 @@ test("compress refuses a stub-shaped summary, stores nothing, and a full retry s
 
   await assert.rejects(
     run("tc1", { startId: "m00001", endId: "m00001", summary: stub }),
-    (e: Error) => /m00001\.\.m00001/.test(e.message) && /shown shortened in the history/.test(e.message) && /full, self-contained summary/.test(e.message),
+    (e: Error) =>
+      /m00001\.\.m00001/.test(e.message) &&
+      /shown shortened in the history/.test(e.message) &&
+      e.message.includes(`"${STORED_SUMMARY_MARKER_PREFIX}…]"`) &&
+      e.message.includes(`"${INACTIVE_SUMMARY_MARKER_PREFIX}…]"`) &&
+      /full, self-contained summary/.test(e.message),
   );
   await assert.rejects(run("tc2", { startId: "m00001", endId: "m00001", summary: "[summary stored · 1900 chars · full text in block b1 summary; decompress b1]" }));
   await assert.rejects(run("tc2b", { startId: "m00001", endId: "m00001", summary: INACTIVE_SUMMARY_MARKER }));

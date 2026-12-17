@@ -255,6 +255,12 @@ test("ranges written with startRef/endRef keys get the stored-summary marker", (
   assert.deepEqual(summariesOf(singleCall("compress", args, kernelText)), [MARKER_TEXT]);
 });
 
+test("empty startRef falls back to startId, as the kernel's stringOr does", () => {
+  const args = { content: [{ startRef: "", startId: "m00001", endId: "m00009", summary: LONG_SUMMARY }] };
+  const kernelText = JSON.stringify({ content: [{ startRef: "", startId: "m00001", endId: "m00009", summary: STUB_SUMMARY }] });
+  assert.deepEqual(summariesOf(singleCall("compress", args, kernelText)), [MARKER_TEXT]);
+});
+
 test("marker counts the stored block summary of each range, not the raw argument", () => {
   const args = {
     content: [
