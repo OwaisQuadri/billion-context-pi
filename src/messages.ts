@@ -402,20 +402,18 @@ function kernelArgsFrom(kernelText: string | undefined): Record<string, unknown>
   return parsed as Record<string, unknown>;
 }
 
-export const SUMMARY_MARKER_PREFIX = "[summary ";
+export const STORED_SUMMARY_MARKER_PREFIX = "[summary stored · ";
 
-export const INACTIVE_SUMMARY_MARKER = `${SUMMARY_MARKER_PREFIX}not in an active block · full text not shown]`;
+export const INACTIVE_SUMMARY_MARKER_PREFIX = "[summary not in an active block · ";
+
+export const INACTIVE_SUMMARY_MARKER = `${INACTIVE_SUMMARY_MARKER_PREFIX}full text not shown]`;
 
 export function storedSummaryMarker(chars: number, blockId: string): string {
-  return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
+  return `${STORED_SUMMARY_MARKER_PREFIX}${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
 }
 
 export function sameTextSummaryMarker(chars: number, blockId: string): string {
-  return `${SUMMARY_MARKER_PREFIX}stored · ${chars} chars · same text as block ${blockId} · full text in block ${blockId} summary; decompress ${blockId}]`;
-}
-
-function charCount(text: string): number {
-  return [...text].length;
+  return `${STORED_SUMMARY_MARKER_PREFIX}${chars} chars · same text as block ${blockId} · full text in block ${blockId} summary; decompress ${blockId}]`;
 }
 
 function rangeEntries(content: unknown): unknown[] | undefined {
@@ -456,10 +454,10 @@ function markStubbedSummaries(
   const activeBlocks = blocks.filter((block) => block.active);
   const markerFor = (key: string, full: string): string => {
     const own = activeBlocks.find((block) => block.compressCallId === callId && `${block.startRef}::${block.endRef}` === key);
-    if (own) return storedSummaryMarker(charCount(own.summary), own.blockId);
+    if (own) return storedSummaryMarker(own.summary.length, own.blockId);
     const stored = sanitizeSummary(full).text;
     const same = activeBlocks.find((block) => block.summary === stored);
-    if (same) return sameTextSummaryMarker(charCount(stored), same.blockId);
+    if (same) return sameTextSummaryMarker(stored.length, same.blockId);
     return INACTIVE_SUMMARY_MARKER;
   };
   let isMarked = false;

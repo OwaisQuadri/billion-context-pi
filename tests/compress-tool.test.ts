@@ -576,6 +576,13 @@ test("compress refuses a stub-shaped summary, stores nothing, and a full retry s
   assert.equal(await storedBlockCount(stateFile), 1);
 });
 
+test("compress accepts a full summary that starts with [summary but not with a marker prefix", async () => {
+  const { stateFile, run } = await shapeGuardSetup("pai-acp-compress-bracket-summary.session.json");
+  const summary = "[summary of the auth work] Moved token refresh into the session store; ".padEnd(600, "x");
+  assert.equal(compressPanelBlocks(await run("tc1", { startId: "m00001", endId: "m00001", summary })), 1);
+  assert.equal(await storedBlockCount(stateFile), 1);
+});
+
 test("compress refuses a far-too-short summary of a large range but accepts it for a small range", async () => {
   const SHORT = "Read four config files; the loader ignores unknown keys silently.";
   const { stateFile, run } = await shapeGuardSetup("pai-acp-compress-short-guard.session.json");

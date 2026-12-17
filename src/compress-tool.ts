@@ -13,7 +13,7 @@ import { applyToolPromptOverrides, type ToolPromptOverrides } from "./surface.js
 import { resolveHostSession } from "./config.js";
 import { defaultCountTokens, parseCompressArgs, viableRanges, formatRanges, type CompressionBlock, type CompressionState, type CoreMessage, type CompressParseDiagnostics, type NudgeDecision } from "acp-kernel";
 import { countUnicodeEscapes, decodeUnicodeEscapes, findUnverifiableUserQuote, sanitizeSummary } from "./summary-sanitize.js";
-import { SUMMARY_MARKER_PREFIX } from "./messages.js";
+import { INACTIVE_SUMMARY_MARKER_PREFIX, STORED_SUMMARY_MARKER_PREFIX } from "./messages.js";
 import { assertNotAborted } from "./abort.js";
 import { getSystemPromptText } from "./compat.js";
 import { UNSUPPORTED_HOST_MESSAGE } from "./omp.js";
@@ -477,9 +477,10 @@ function summaryShapeError(ranges: RangeEntry[], state: CompressionState, messag
   for (const r of ranges) {
     const span = `${r.startId}..${r.endId}`;
     const summary = decodeUnicodeEscapes(r.summary).trim();
-    const chars = [...summary].length;
+    const chars = summary.length;
     const isStubShaped = chars <= STUB_SUMMARY_MAX_CHARS && (summary.endsWith("\u2026") || summary.endsWith("..."));
-    if (isStubShaped || summary.startsWith(SUMMARY_MARKER_PREFIX)) {
+    const isMarkerCopy = summary.startsWith(STORED_SUMMARY_MARKER_PREFIX) || summary.startsWith(INACTIVE_SUMMARY_MARKER_PREFIX);
+    if (isStubShaped || isMarkerCopy) {
       problems.push(`range ${span}: the summary (${chars} chars) has the shape of a shortened history entry`);
       continue;
     }
@@ -490,7 +491,7 @@ function summaryShapeError(ranges: RangeEntry[], state: CompressionState, messag
     }
   }
   if (problems.length === 0) return undefined;
-  return `Compress refused; nothing was compressed. ${problems.join("; ")}. Earlier compress calls are shown shortened in the history (cut off with "…" or replaced by a "${SUMMARY_MARKER_PREFIX}…]" marker). Do not copy that shape. Write a full, self-contained summary for each range, then retry the call.`;
+  return `Compress refused; nothing was compressed. ${problems.join("; ")}. Earlier compress calls are shown shortened in the history (cut off with "…" or replaced by a "${STORED_SUMMARY_MARKER_PREFIX}…]" marker). Do not copy that shape. Write a full, self-contained summary for each range, then retry the call.`;
 }
 
 async function handleCompress(args: CompressArgs, runtime: AcpRuntime, ctx: ExtensionContext, toolCallId?: string, signal?: AbortSignal): Promise<string> {
