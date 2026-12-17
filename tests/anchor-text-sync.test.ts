@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coreOutToAgentMessages } from "../src/messages.js";
+import { coreOutToAgentMessages, storedSummaryMarker } from "../src/messages.js";
 import type { CoreMessage } from "acp-kernel";
 import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
@@ -32,7 +32,8 @@ function assistantMeta(): Record<string, unknown> {
 }
 
 const LONG_SUMMARY = "S".repeat(600);
-const STUB_SUMMARY = "S".repeat(200) + "\u2026";
+const STUB_SUMMARY = "S".repeat(199) + "\u2026";
+const MARKER = storedSummaryMarker(LONG_SUMMARY.length);
 
 function compressArgs(): { content: unknown[] } {
   return {
@@ -54,7 +55,7 @@ function callsOf(out: unknown): Array<{ type: string; id: string; name: string; 
   return m.content.filter((b) => b.type === "toolCall");
 }
 
-test("single-call compress anchor: kernel-stubbed text syncs into outbound arguments", () => {
+test("single-call compress anchor: kernel-stubbed summary renders as a stored-summary marker", () => {
   const original = msgEntry("a", {
     role: "assistant",
     content: [{ type: "toolCall", id: "tc1", name: "compress", arguments: compressArgs() }],
@@ -69,7 +70,7 @@ test("single-call compress anchor: kernel-stubbed text syncs into outbound argum
   const call = callsOf(out[0])[0]!;
   const content = (call.arguments as { content: unknown[] }).content;
   assert.equal(content.length, 1, "dead range entry dropped");
-  assert.equal((content[0] as { summary: string }).summary, STUB_SUMMARY, "stubbed summary synced");
+  assert.equal((content[0] as { summary: string }).summary, "[summary stored · 600 chars · see compress result]", "cut-off text replaced by a marker");
   assert.ok(!JSON.stringify(call.arguments).includes("dead range"), "no dead-range residue");
 });
 
@@ -91,7 +92,7 @@ test("string-form content (non-strict providers) is preserved and stubbed throug
   assert.equal(typeof args.content, "string", "string shape preserved");
   const inner = JSON.parse(args.content) as Array<{ summary: string }>;
   assert.equal(inner.length, 1);
-  assert.equal(inner[0]!.summary, STUB_SUMMARY);
+  assert.equal(inner[0]!.summary, MARKER);
 });
 
 test("multi-call message: per-call sync via sub-id cores, untouched call keeps original args", () => {
@@ -167,7 +168,7 @@ test("tag-prefixed kernel text still syncs (first-{ scan, prefix dropped from ar
   const call = callsOf(out[0])[0]!;
   const content = (call.arguments as { content: unknown[] }).content;
   assert.equal(content.length, 1, "JSON after tag prefix synced");
-  assert.equal((content[0] as { summary: string }).summary, STUB_SUMMARY);
+  assert.equal((content[0] as { summary: string }).summary, MARKER);
 });
 
 test("tool-result cores must not overwrite call-args in multi-call reconstruction (#440)", () => {

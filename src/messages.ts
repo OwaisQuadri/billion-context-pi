@@ -397,8 +397,52 @@ function compactedArgsFrom(kernelText: string | undefined, originalArgs: unknown
     return null;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  if (safeStringify(parsed) === safeStringify(originalArgs)) return null;
-  return parsed;
+  const marked = markStubbedSummaries(parsed as Record<string, unknown>, originalArgs);
+  if (safeStringify(marked) === safeStringify(originalArgs)) return null;
+  return marked;
+}
+
+export function storedSummaryMarker(chars: number): string {
+  return `[summary stored · ${chars} chars · see compress result]`;
+}
+
+function rangeEntries(content: unknown): unknown[] | undefined {
+  if (Array.isArray(content)) return content;
+  if (typeof content !== "string") return undefined;
+  try {
+    const inner: unknown = JSON.parse(content);
+    return Array.isArray(inner) ? inner : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rangeEntryKey(entry: unknown): string | undefined {
+  if (!entry || typeof entry !== "object") return undefined;
+  const e = entry as Record<string, unknown>;
+  const start = typeof e.startId === "string" ? e.startId : e.messageId;
+  const end = typeof e.endId === "string" ? e.endId : e.messageId;
+  return typeof start === "string" && typeof end === "string" ? `${start}::${end}` : undefined;
+}
+
+function markStubbedSummaries(compacted: Record<string, unknown>, originalArgs: unknown): Record<string, unknown> {
+  const entries = rangeEntries(compacted.content);
+  const originals = rangeEntries((originalArgs as { content?: unknown } | undefined)?.content);
+  if (!entries || !originals) return compacted;
+  const fullSummaryByKey = new Map<string, string>();
+  for (const original of originals) {
+    const key = rangeEntryKey(original);
+    const summary = (original as { summary?: unknown }).summary;
+    if (key !== undefined && typeof summary === "string") fullSummaryByKey.set(key, summary);
+  }
+  const marked = entries.map((entry) => {
+    const key = rangeEntryKey(entry);
+    const summary = (entry as { summary?: unknown }).summary;
+    const full = key === undefined ? undefined : fullSummaryByKey.get(key);
+    if (typeof summary !== "string" || full === undefined || summary === full || !summary.endsWith("\u2026")) return entry;
+    return { ...(entry as object), summary: storedSummaryMarker(full.length) };
+  });
+  return { ...compacted, content: typeof compacted.content === "string" ? JSON.stringify(marked) : marked };
 }
 
 function syncToolCallArgs(
