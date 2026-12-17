@@ -11,7 +11,7 @@ import { debug, logError, logInfo, logThrow, logWarn } from "./log.js";
 import { estimateTokens, collectCoveredMessageIds, collectImageTokens, modelSupportsImages, adjustedTokenCount } from "./tokens.js";
 import { applyToolPromptOverrides, type ToolPromptOverrides } from "./surface.js";
 import { resolveHostSession } from "./config.js";
-import { defaultCountTokens, parseCompressArgs, viableRanges, formatRanges, type CompressionBlock, type CompressionState, type CompressParseDiagnostics, type NudgeDecision } from "acp-kernel";
+import { defaultCountTokens, parseCompressArgs, viableRanges, formatRanges, type CompressionBlock, type CompressionState, type CoreMessage, type CompressParseDiagnostics, type NudgeDecision } from "acp-kernel";
 import { countUnicodeEscapes, findUnverifiableUserQuote, sanitizeSummary } from "./summary-sanitize.js";
 import { assertNotAborted } from "./abort.js";
 import { getSystemPromptText } from "./compat.js";
@@ -452,6 +452,46 @@ export function tierReadyHint(state: CompressionState, config: ReturnType<AcpRun
   return "";
 }
 
+const STUB_SUMMARY_MAX_CHARS = 220;
+const LARGE_RANGE_TOKENS = 20_000;
+const LARGE_RANGE_MIN_SUMMARY_CHARS = 400;
+
+function visibleIndexOf(ref: string, state: CompressionState, messages: CoreMessage[]): number {
+  const trimmed = ref.trim();
+  const m = trimmed.match(/^m(\d+)$/i);
+  const id = /^b\d+$/i.test(trimmed)
+    ? `acp_summary_${trimmed.toLowerCase()}`
+    : m ? state.messageRefs.byRef[trimmed] ?? state.messageRefs.byRef[paddedRef(Number(m[1]))] : undefined;
+  return id === undefined ? -1 : messages.findIndex((msg) => msg.id === id);
+}
+
+function rangeTokens(range: RangeEntry, state: CompressionState, messages: CoreMessage[]): number {
+  const start = visibleIndexOf(range.startId, state, messages);
+  const end = visibleIndexOf(range.endId, state, messages);
+  if (start < 0 || end < start) return 0;
+  return estimateTokens(messages.slice(start, end + 1));
+}
+
+export function summaryShapeError(ranges: RangeEntry[], state: CompressionState, messages: CoreMessage[]): string | undefined {
+  const problems: string[] = [];
+  for (const r of ranges) {
+    const span = `${r.startId}..${r.endId}`;
+    const summary = r.summary.trim();
+    const isStubShaped = summary.length <= STUB_SUMMARY_MAX_CHARS && (summary.endsWith("\u2026") || summary.endsWith("..."));
+    if (isStubShaped || summary.startsWith("[summary stored")) {
+      problems.push(`range ${span}: the summary (${summary.length} chars) has the shape of a shortened history entry`);
+      continue;
+    }
+    if (summary.length >= LARGE_RANGE_MIN_SUMMARY_CHARS) continue;
+    const tokens = rangeTokens(r, state, messages);
+    if (tokens > LARGE_RANGE_TOKENS) {
+      problems.push(`range ${span}: the summary has ${summary.length} chars for ~${formatK(tokens)} tokens of content (minimum ${LARGE_RANGE_MIN_SUMMARY_CHARS} chars above ${formatK(LARGE_RANGE_TOKENS)} tokens)`);
+    }
+  }
+  if (problems.length === 0) return undefined;
+  return `Compress refused; nothing was compressed. ${problems.join("; ")}. Earlier compress calls are shown shortened in the history (cut off with "…" or replaced by a "[summary stored · N chars]" marker). Do not copy that shape. Write a full, self-contained summary for each range, then retry the call.`;
+}
+
 async function handleCompress(args: CompressArgs, runtime: AcpRuntime, ctx: ExtensionContext, toolCallId?: string, signal?: AbortSignal): Promise<string> {
   assertNotAborted(signal);
   const maybeRanges = normalizeRanges(args);
@@ -484,6 +524,8 @@ async function handleCompress(args: CompressArgs, runtime: AcpRuntime, ctx: Exte
   });
   const state = turn.state;
   const messages = turn.messages;
+  const shapeError = summaryShapeError(ranges, state, messages);
+  if (shapeError !== undefined) throw new Error(shapeError);
   const sid = ctx.sessionManager.getSessionId();
   // Issue #309: normalize at ingest — the kernel stores/renders summaries
   // verbatim, so double-escaped \uXXXX runs would persist into every future

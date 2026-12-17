@@ -530,3 +530,60 @@ test("in-place refold of a non-tail block: span clause and fingerprint reference
   assert.equal(blocks.find((b) => b.blockId === "b1")!.summary, s1b, "b1 summary replaced by the refold");
   assert.equal(blocks.find((b) => b.blockId === "b2")!.summary, s2, "b2 summary untouched");
 });
+
+async function storedBlockCount(stateFile: string): Promise<number> {
+  try {
+    const stored = JSON.parse(await readFile(`${stateFile}.acp.json`, "utf8"));
+    return (stored.blocks as unknown[]).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function shapeGuardSetup(name: string) {
+  const { api, handlers } = captureApi();
+  createAcpExtension({ modelContextLimit: 200_000, preserveRecentMessages: 1 })(api as any);
+  const stateFile = tmpPath(name);
+  await rm(`${stateFile}.acp.json`, { force: true });
+  const big = "中".repeat(6000);
+  const entries = [userMsg("e1", big), userMsg("e2", big), userMsg("e3", big), userMsg("e4", big), userMsg("e5", big)];
+  const ctx = fakeCtx(entries, stateFile);
+  ctx.__setUsage(100_000);
+  await runContextRound(handlers, ctx);
+  const compressTool = api.tools.find((t: any) => t.name === "compress")!;
+  const run = async (callId: string, range: { startId: string; endId: string; summary: string }) => {
+    const out = await compressTool.execute(callId, { content: [range] }, undefined, undefined, ctx);
+    return out.content[0].text as string;
+  };
+  return { stateFile, run };
+}
+
+test("compress refuses a stub-shaped summary, stores nothing, and a full retry succeeds", async () => {
+  const { stateFile, run } = await shapeGuardSetup("pai-acp-compress-stub-guard.session.json");
+  const stub = "Explored the config loader and found ".padEnd(199, "x") + "\u2026";
+
+  await assert.rejects(
+    run("tc1", { startId: "m00001", endId: "m00001", summary: stub }),
+    (e: Error) => /m00001\.\.m00001/.test(e.message) && /shown shortened in the history/.test(e.message) && /full, self-contained summary/.test(e.message),
+  );
+  await assert.rejects(run("tc2", { startId: "m00001", endId: "m00001", summary: "[summary stored · 1900 chars · see compress result]" }));
+  assert.equal(await storedBlockCount(stateFile), 0, "refused call must store no block");
+
+  const ok = await run("tc3", { startId: "m00001", endId: "m00001", summary: "中".repeat(300) });
+  assert.ok(compressPanelBlocks(ok) === 1, `retry with a full summary must compress: ${ok}`);
+  assert.equal(await storedBlockCount(stateFile), 1);
+});
+
+test("compress refuses a far-too-short summary of a large range but accepts it for a small range", async () => {
+  const SHORT = "Read four config files; the loader ignores unknown keys silently.";
+  const { stateFile, run } = await shapeGuardSetup("pai-acp-compress-short-guard.session.json");
+
+  await assert.rejects(
+    run("tc1", { startId: "m00001", endId: "m00004", summary: SHORT }),
+    (e: Error) => /m00001\.\.m00004/.test(e.message) && /minimum 400 chars/.test(e.message),
+  );
+  assert.equal(await storedBlockCount(stateFile), 0, "refused call must store no block");
+
+  const ok = await run("tc2", { startId: "m00001", endId: "m00001", summary: SHORT });
+  assert.ok(compressPanelBlocks(ok) === 1, `short summary of a small range must pass: ${ok}`);
+});

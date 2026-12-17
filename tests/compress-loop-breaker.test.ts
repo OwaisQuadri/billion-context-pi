@@ -113,7 +113,7 @@ test("issue #250: dead-range repeat breaker + turn cap + reset on new turn", asy
   await fire(handlers, ctx);
 
   const compressTool = api.tools.find((t: any) => t.name === "compress")!;
-  const S = (a: string, b: string) => [{ startId: a, endId: b, summary: "Loop breaker integration test summary covering the compressed range content." }];
+  const S = (a: string, b: string) => [{ startId: a, endId: b, summary: "Loop breaker integration test summary covering the compressed range content. ".repeat(6) }];
   const run = async (id: string, ranges: any[]) => {
     const text = textOf(await compressTool.execute(id, { content: ranges }, undefined, undefined, ctx));
     entries = [...entries, toolResultMsg(`r${id}`, id, text, false)];
