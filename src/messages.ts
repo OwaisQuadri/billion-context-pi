@@ -351,11 +351,6 @@ export function coreOutToAgentMessages(
   const out: AgentMessage[] = [];
   const emittedSplit = new Set<string>();
   const kernelTextByCallId = new Map<string, string>();
-  const blockIdByCallRange = new Map<string, string>();
-  for (const block of blocks) {
-    if (!block.active || !block.compressCallId || block.startRef === undefined || block.endRef === undefined) continue;
-    blockIdByCallRange.set(`${block.compressCallId}::${block.startRef}::${block.endRef}`, block.blockId);
-  }
   for (const core of coreOut) {
     if (core.contentType === "tool-call" && core.toolCallId && core.text) {
       kernelTextByCallId.set(core.toolCallId, core.text);
@@ -368,7 +363,7 @@ export function coreOutToAgentMessages(
     const hashIdx = core.id.indexOf("#");
     if (hashIdx < 0) {
       const original = originalById.get(core.id);
-      if (original) out.push(patchRefTag(original, core, blockIdByCallRange));
+      if (original) out.push(patchRefTag(original, core, blocks));
       continue;
     }
 
@@ -386,7 +381,7 @@ export function coreOutToAgentMessages(
         .filter((id): id is string => !!id),
     );
 
-    out.push(reconstructToolCallMessage(original, core, survivingCallIds, kernelTextByCallId, blockIdByCallRange));
+    out.push(reconstructToolCallMessage(original, core, survivingCallIds, kernelTextByCallId, blocks));
   }
 
   return out;
@@ -412,6 +407,10 @@ export function storedSummaryMarker(chars: number, blockId: string): string {
   return `${STORED_SUMMARY_MARKER_PREFIX} · ${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
 }
 
+function charCount(text: string): number {
+  return [...text].length;
+}
+
 function rangeEntries(content: unknown): unknown[] | undefined {
   if (Array.isArray(content)) return content;
   if (typeof content !== "string") return undefined;
@@ -435,7 +434,7 @@ function markStubbedSummaries(
   compacted: Record<string, unknown>,
   originalArgs: unknown,
   callId: string,
-  blockIdByCallRange: Map<string, string>,
+  blocks: readonly CompressionBlock[],
 ): Record<string, unknown> {
   const entries = rangeEntries(compacted.content);
   const originals = rangeEntries((originalArgs as { content?: unknown } | undefined)?.content);
@@ -446,16 +445,23 @@ function markStubbedSummaries(
     const summary = (original as { summary?: unknown }).summary;
     if (key !== undefined && typeof summary === "string") fullSummaryByKey.set(key, summary);
   }
+  const activeBlocks = blocks.filter((block) => block.active);
+  const markerFor = (key: string, full: string): string | undefined => {
+    const own = activeBlocks.find((block) => block.compressCallId === callId && `${block.startRef}::${block.endRef}` === key);
+    if (own) return storedSummaryMarker(charCount(own.summary), own.blockId);
+    return undefined;
+  };
   let isMarked = false;
   const marked = entries.map((entry) => {
     const key = rangeEntryKey(entry);
     if (key === undefined) return entry;
     const summary = (entry as { summary?: unknown }).summary;
     const full = fullSummaryByKey.get(key);
-    const blockId = blockIdByCallRange.get(`${callId}::${key}`);
-    if (typeof summary !== "string" || full === undefined || blockId === undefined || summary === full || !summary.endsWith("\u2026")) return entry;
+    if (typeof summary !== "string" || full === undefined || summary === full || !summary.endsWith("\u2026")) return entry;
+    const marker = markerFor(key, full);
+    if (marker === undefined) return entry;
     isMarked = true;
-    return { ...(entry as object), summary: storedSummaryMarker(full.length, blockId) };
+    return { ...(entry as object), summary: marker };
   });
   if (!isMarked) return compacted;
   return { ...compacted, content: typeof compacted.content === "string" ? JSON.stringify(marked) : marked };
@@ -464,7 +470,7 @@ function markStubbedSummaries(
 function syncToolCallArgs(
   blocks: unknown[],
   kernelTextFor: (callId: string) => string | undefined,
-  blockIdByCallRange: Map<string, string>,
+  compressionBlocks: readonly CompressionBlock[],
 ): unknown[] {
   let changed = false;
   const out = blocks.map((block) => {
@@ -472,7 +478,7 @@ function syncToolCallArgs(
     if (b.type !== "toolCall" || !b.id) return block;
     const kernelArgs = kernelArgsFrom(kernelTextFor(b.id));
     if (kernelArgs === null) return block;
-    const synced = b.name === COMPRESS_TOOL_NAME ? markStubbedSummaries(kernelArgs, b.arguments, b.id, blockIdByCallRange) : kernelArgs;
+    const synced = b.name === COMPRESS_TOOL_NAME ? markStubbedSummaries(kernelArgs, b.arguments, b.id, compressionBlocks) : kernelArgs;
     if (safeStringify(synced) === safeStringify(b.arguments)) return block;
     changed = true;
     return { ...b, arguments: synced };
@@ -485,7 +491,7 @@ function reconstructToolCallMessage(
   firstCore: CoreMessage,
   survivingCallIds: Set<string>,
   kernelTextByCallId: Map<string, string>,
-  blockIdByCallRange: Map<string, string>,
+  blocks: readonly CompressionBlock[],
 ): AgentMessage {
   const base = original as AnyMessage;
   const match = firstCore.text ? firstCore.text.match(REF_TAG) : null;
@@ -505,7 +511,7 @@ function reconstructToolCallMessage(
     const peeled2 = syncToolCallArgs(
       peelRefTagBlocks(filtered2),
       (callId) => kernelTextByCallId.get(callId),
-      blockIdByCallRange,
+      blocks,
     );
     return { ...(original as object), content: peeled2 } as AgentMessage;
   }
@@ -525,7 +531,7 @@ function reconstructToolCallMessage(
   const peeled = syncToolCallArgs(
     peelRefTagBlocks(filtered),
     (callId) => kernelTextByCallId.get(callId),
-    blockIdByCallRange,
+    blocks,
   );
   const stableTag = rewriteTagTokens(tag, coreBodyOf(firstCore.text ?? "", tag));
   const lastTextIdx = [...peeled].reverse().findIndex((b) => (b as { type?: string }).type === "text");
@@ -546,7 +552,7 @@ function coreBodyOf(coreText: string, tag: string): string {
   return coreText.slice(bodyStart);
 }
 
-function patchRefTag(original: AgentMessage, core: CoreMessage, blockIdByCallRange: Map<string, string>): AgentMessage {
+function patchRefTag(original: AgentMessage, core: CoreMessage, blocks: readonly CompressionBlock[]): AgentMessage {
   const base = original as AnyMessage;
   // Skip tag injection for assistant messages — the model sees tags on its own
   // previous responses and echoes them, causing visible tag fragments in the terminal.
@@ -557,7 +563,7 @@ function patchRefTag(original: AgentMessage, core: CoreMessage, blockIdByCallRan
       const synced = syncToolCallArgs(
         rawBlocks,
         (callId) => (callId === core.toolCallId ? core.text : undefined),
-        blockIdByCallRange,
+        blocks,
       );
       if (synced !== rawBlocks) {
         return { ...(original as object), content: synced } as AgentMessage;

@@ -254,3 +254,26 @@ test("ranges written with startRef/endRef keys get the stored-summary marker", (
   const kernelText = JSON.stringify({ content: [{ startRef: "m00001", endRef: "m00009", summary: STUB_SUMMARY }] });
   assert.deepEqual(summariesOf(singleCall("compress", args, kernelText)), [MARKER_TEXT]);
 });
+
+test("marker counts the stored block summary of each range, not the raw argument", () => {
+  const args = {
+    content: [
+      { startId: "m00001", endId: "m00009", summary: LONG_SUMMARY },
+      { startId: "m00010", endId: "m00019", summary: "T".repeat(900) },
+    ],
+  };
+  const kernelText = JSON.stringify({
+    content: [
+      { startId: "m00001", endId: "m00009", summary: STUB_SUMMARY },
+      { startId: "m00010", endId: "m00019", summary: "T".repeat(199) + "\u2026" },
+    ],
+  });
+  const blocks = [
+    { ...blockFor("tc1"), summary: "R".repeat(450) },
+    { ...blockFor("tc1"), blockId: "b2", summary: "U".repeat(300), startRef: "m00010", endRef: "m00019" },
+  ];
+  assert.deepEqual(summariesOf(singleCall("compress", args, kernelText, blocks)), [
+    "[summary stored · 450 chars · full text in block b1 summary; decompress b1]",
+    "[summary stored · 300 chars · full text in block b2 summary; decompress b2]",
+  ]);
+});
