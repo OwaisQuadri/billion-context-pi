@@ -426,8 +426,8 @@ function rangeEntries(content: unknown): unknown[] | undefined {
 function rangeEntryKey(entry: unknown): string | undefined {
   if (!entry || typeof entry !== "object") return undefined;
   const e = entry as Record<string, unknown>;
-  const start = typeof e.startId === "string" ? e.startId : e.messageId;
-  const end = typeof e.endId === "string" ? e.endId : e.messageId;
+  const start = e.startId ?? e.startRef ?? e.messageId;
+  const end = e.endId ?? e.endRef ?? e.messageId;
   return typeof start === "string" && typeof end === "string" ? `${start}::${end}` : undefined;
 }
 

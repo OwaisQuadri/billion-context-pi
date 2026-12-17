@@ -244,3 +244,13 @@ test("cut-off summary without an active block for its range keeps the kernel tex
   const args = singleCall("compress", compressArgs(), kernelStubbedText(), [{ ...blockFor("tc1"), active: false }]);
   assert.equal((args as { content: Array<{ summary: string }> }).content[0]!.summary, STUB_SUMMARY);
 });
+
+function summariesOf(args: unknown): string[] {
+  return (args as { content: Array<{ summary: string }> }).content.map((e) => e.summary);
+}
+
+test("ranges written with startRef/endRef keys get the stored-summary marker", () => {
+  const args = { content: [{ startRef: "m00001", endRef: "m00009", summary: LONG_SUMMARY }] };
+  const kernelText = JSON.stringify({ content: [{ startRef: "m00001", endRef: "m00009", summary: STUB_SUMMARY }] });
+  assert.deepEqual(summariesOf(singleCall("compress", args, kernelText)), [MARKER_TEXT]);
+});
