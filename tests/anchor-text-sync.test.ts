@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { coreOutToAgentMessages, storedSummaryMarker } from "../src/messages.js";
-import type { CoreMessage } from "acp-kernel";
+import type { CompressionBlock, CoreMessage } from "acp-kernel";
 import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 
 const LT = "\x3c";
@@ -33,7 +33,17 @@ function assistantMeta(): Record<string, unknown> {
 
 const LONG_SUMMARY = "S".repeat(600);
 const STUB_SUMMARY = "S".repeat(199) + "\u2026";
-const MARKER = storedSummaryMarker(LONG_SUMMARY.length);
+const MARKER = storedSummaryMarker(LONG_SUMMARY.length, "b1");
+const MARKER_TEXT = "[summary stored · 600 chars · full text in block b1 summary; decompress b1]";
+
+function blockFor(compressCallId: string): CompressionBlock {
+  return {
+    blockId: "b1", runId: "r1", tier: 1, summary: LONG_SUMMARY,
+    directMessageIds: [], effectiveMessageIds: [], directBlockIds: [],
+    compressedTokens: 0, createdAt: 0, survivedCount: 0, generation: "young", active: true,
+    compressCallId, startRef: "m00001", endRef: "m00009",
+  };
+}
 
 function compressArgs(): { content: unknown[] } {
   return {
@@ -66,11 +76,11 @@ test("single-call compress anchor: kernel-stubbed summary renders as a stored-su
     { id: "a", role: "assistant", contentType: "tool-call", toolName: "compress", toolCallId: "tc1", text: kernelStubbedText() },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, [blockFor("tc1")]);
   const call = callsOf(out[0])[0]!;
   const content = (call.arguments as { content: unknown[] }).content;
   assert.equal(content.length, 1, "dead range entry dropped");
-  assert.equal((content[0] as { summary: string }).summary, "[summary stored · 600 chars · see compress result]", "cut-off text replaced by a marker");
+  assert.equal((content[0] as { summary: string }).summary, MARKER_TEXT, "cut-off text replaced by a marker that names the block");
   assert.ok(!JSON.stringify(call.arguments).includes("dead range"), "no dead-range residue");
 });
 
@@ -87,7 +97,7 @@ test("string-form content (non-strict providers) is preserved and stubbed throug
     { id: "a", role: "assistant", contentType: "tool-call", toolName: "compress", toolCallId: "tc1", text: kernelText },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, [blockFor("tc1")]);
   const args = callsOf(out[0])[0]!.arguments as { content: string };
   assert.equal(typeof args.content, "string", "string shape preserved");
   const inner = JSON.parse(args.content) as Array<{ summary: string }>;
@@ -112,12 +122,14 @@ test("multi-call message: per-call sync via sub-id cores, untouched call keeps o
     { id: "a#tcB", role: "assistant", contentType: "tool-call", toolName: "bash", toolCallId: "tcB", text: JSON.stringify(bashArgs) },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, [blockFor("tcC")]);
   const calls = callsOf(out[0]);
   assert.equal(calls.length, 2);
   const compress = calls.find((c) => c.name === "compress")!;
   const bash = calls.find((c) => c.name === "bash")!;
-  assert.equal((compress.arguments as { content: unknown[] }).content.length, 1, "compress stubbed");
+  const content = (compress.arguments as { content: Array<{ summary: string }> }).content;
+  assert.equal(content.length, 1, "dead range entry dropped");
+  assert.equal(content[0]!.summary, MARKER_TEXT, "multi-call path renders the same marker");
   assert.deepEqual(bash.arguments, bashArgs, "bash untouched");
 });
 
@@ -164,7 +176,7 @@ test("tag-prefixed kernel text still syncs (first-{ scan, prefix dropped from ar
     { id: "a", role: "assistant", contentType: "tool-call", toolName: "compress", toolCallId: "tc1", text: acpRef("m00009") + "\n" + kernelStubbedText() },
   ];
 
-  const out = coreOutToAgentMessages(coreOut, originalById);
+  const out = coreOutToAgentMessages(coreOut, originalById, [blockFor("tc1")]);
   const call = callsOf(out[0])[0]!;
   const content = (call.arguments as { content: unknown[] }).content;
   assert.equal(content.length, 1, "JSON after tag prefix synced");
@@ -198,4 +210,37 @@ test("tool-result cores must not overwrite call-args in multi-call reconstructio
   const grep = calls.find((c) => c.name === "grep")!;
   assert.deepEqual(bash.arguments, bashArgs, "bash args must not be replaced by its result output");
   assert.deepEqual(grep.arguments, grepArgs, "grep args must not be replaced by its result output");
+});
+
+function singleCall(name: string, args: unknown, kernelText: string, blocks: CompressionBlock[] = [blockFor("tc1")]): unknown {
+  const original = msgEntry("a", {
+    role: "assistant",
+    content: [{ type: "toolCall", id: "tc1", name, arguments: args }],
+    ...assistantMeta(),
+  }).message;
+  const coreOut: CoreMessage[] = [
+    { id: "a", role: "assistant", contentType: "tool-call", toolName: name, toolCallId: "tc1", text: kernelText },
+  ];
+  return callsOf(coreOutToAgentMessages(coreOut, new Map([["a", original]]), blocks)[0])[0]!.arguments;
+}
+
+test("write call whose string content is a pretty JSON array keeps its exact arguments", () => {
+  const args = { path: "data.json", content: "[\n  {\"a\": 1},\n  2\n]\n" };
+  assert.equal(singleCall("write", args, JSON.stringify(args)), args);
+});
+
+test("compress call with pretty string content and no stub keeps its exact arguments", () => {
+  const args = { content: JSON.stringify([{ startId: "m00001", endId: "m00009", summary: "short" }], null, 2) };
+  assert.equal(singleCall("compress", args, JSON.stringify(args)), args);
+});
+
+test("uncut summary of at most 200 chars that ends in an ellipsis is not marked", () => {
+  const summary = "S".repeat(150) + "\u2026";
+  const args = { content: [{ startId: "m00001", endId: "m00009", summary }] };
+  assert.equal(singleCall("compress", args, JSON.stringify(args)), args);
+});
+
+test("cut-off summary without an active block for its range keeps the kernel text and claims no stored block", () => {
+  const args = singleCall("compress", compressArgs(), kernelStubbedText(), [{ ...blockFor("tc1"), active: false }]);
+  assert.equal((args as { content: Array<{ summary: string }> }).content[0]!.summary, STUB_SUMMARY);
 });

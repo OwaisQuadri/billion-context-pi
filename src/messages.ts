@@ -1,5 +1,5 @@
 import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
-import { defaultCountTokens, type CoreMessage } from "acp-kernel";
+import { COMPRESS_TOOL_NAME, defaultCountTokens, type CompressionBlock, type CoreMessage } from "acp-kernel";
 import { rewriteTagTokens } from "./tag-tokens.js";
 import type { TurnBoundaryEntry } from "./turn-boundary.js";
 
@@ -346,10 +346,16 @@ function safeStringify(value: unknown): string {
 export function coreOutToAgentMessages(
   coreOut: CoreMessage[],
   originalById: Map<string, AgentMessage>,
+  blocks: readonly CompressionBlock[] = [],
 ): AgentMessage[] {
   const out: AgentMessage[] = [];
   const emittedSplit = new Set<string>();
   const kernelTextByCallId = new Map<string, string>();
+  const blockIdByCallRange = new Map<string, string>();
+  for (const block of blocks) {
+    if (!block.active || !block.compressCallId || block.startRef === undefined || block.endRef === undefined) continue;
+    blockIdByCallRange.set(`${block.compressCallId}::${block.startRef}::${block.endRef}`, block.blockId);
+  }
   for (const core of coreOut) {
     if (core.contentType === "tool-call" && core.toolCallId && core.text) {
       kernelTextByCallId.set(core.toolCallId, core.text);
@@ -362,7 +368,7 @@ export function coreOutToAgentMessages(
     const hashIdx = core.id.indexOf("#");
     if (hashIdx < 0) {
       const original = originalById.get(core.id);
-      if (original) out.push(patchRefTag(original, core));
+      if (original) out.push(patchRefTag(original, core, blockIdByCallRange));
       continue;
     }
 
@@ -380,13 +386,13 @@ export function coreOutToAgentMessages(
         .filter((id): id is string => !!id),
     );
 
-    out.push(reconstructToolCallMessage(original, core, survivingCallIds, kernelTextByCallId));
+    out.push(reconstructToolCallMessage(original, core, survivingCallIds, kernelTextByCallId, blockIdByCallRange));
   }
 
   return out;
 }
 
-function compactedArgsFrom(kernelText: string | undefined, originalArgs: unknown): unknown | null {
+function kernelArgsFrom(kernelText: string | undefined): Record<string, unknown> | null {
   if (!kernelText) return null;
   const start = kernelText.indexOf("{");
   if (start < 0) return null;
@@ -397,13 +403,13 @@ function compactedArgsFrom(kernelText: string | undefined, originalArgs: unknown
     return null;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const marked = markStubbedSummaries(parsed as Record<string, unknown>, originalArgs);
-  if (safeStringify(marked) === safeStringify(originalArgs)) return null;
-  return marked;
+  return parsed as Record<string, unknown>;
 }
 
-export function storedSummaryMarker(chars: number): string {
-  return `[summary stored · ${chars} chars · see compress result]`;
+export const STORED_SUMMARY_MARKER_PREFIX = "[summary stored";
+
+export function storedSummaryMarker(chars: number, blockId: string): string {
+  return `${STORED_SUMMARY_MARKER_PREFIX} · ${chars} chars · full text in block ${blockId} summary; decompress ${blockId}]`;
 }
 
 function rangeEntries(content: unknown): unknown[] | undefined {
@@ -425,7 +431,12 @@ function rangeEntryKey(entry: unknown): string | undefined {
   return typeof start === "string" && typeof end === "string" ? `${start}::${end}` : undefined;
 }
 
-function markStubbedSummaries(compacted: Record<string, unknown>, originalArgs: unknown): Record<string, unknown> {
+function markStubbedSummaries(
+  compacted: Record<string, unknown>,
+  originalArgs: unknown,
+  callId: string,
+  blockIdByCallRange: Map<string, string>,
+): Record<string, unknown> {
   const entries = rangeEntries(compacted.content);
   const originals = rangeEntries((originalArgs as { content?: unknown } | undefined)?.content);
   if (!entries || !originals) return compacted;
@@ -435,28 +446,36 @@ function markStubbedSummaries(compacted: Record<string, unknown>, originalArgs: 
     const summary = (original as { summary?: unknown }).summary;
     if (key !== undefined && typeof summary === "string") fullSummaryByKey.set(key, summary);
   }
+  let isMarked = false;
   const marked = entries.map((entry) => {
     const key = rangeEntryKey(entry);
+    if (key === undefined) return entry;
     const summary = (entry as { summary?: unknown }).summary;
-    const full = key === undefined ? undefined : fullSummaryByKey.get(key);
-    if (typeof summary !== "string" || full === undefined || summary === full || !summary.endsWith("\u2026")) return entry;
-    return { ...(entry as object), summary: storedSummaryMarker(full.length) };
+    const full = fullSummaryByKey.get(key);
+    const blockId = blockIdByCallRange.get(`${callId}::${key}`);
+    if (typeof summary !== "string" || full === undefined || blockId === undefined || summary === full || !summary.endsWith("\u2026")) return entry;
+    isMarked = true;
+    return { ...(entry as object), summary: storedSummaryMarker(full.length, blockId) };
   });
+  if (!isMarked) return compacted;
   return { ...compacted, content: typeof compacted.content === "string" ? JSON.stringify(marked) : marked };
 }
 
 function syncToolCallArgs(
   blocks: unknown[],
   kernelTextFor: (callId: string) => string | undefined,
+  blockIdByCallRange: Map<string, string>,
 ): unknown[] {
   let changed = false;
   const out = blocks.map((block) => {
-    const b = block as { type?: string; id?: string; arguments?: unknown };
+    const b = block as { type?: string; id?: string; name?: string; arguments?: unknown };
     if (b.type !== "toolCall" || !b.id) return block;
-    const compacted = compactedArgsFrom(kernelTextFor(b.id), b.arguments);
-    if (compacted === null) return block;
+    const kernelArgs = kernelArgsFrom(kernelTextFor(b.id));
+    if (kernelArgs === null) return block;
+    const synced = b.name === COMPRESS_TOOL_NAME ? markStubbedSummaries(kernelArgs, b.arguments, b.id, blockIdByCallRange) : kernelArgs;
+    if (safeStringify(synced) === safeStringify(b.arguments)) return block;
     changed = true;
-    return { ...b, arguments: compacted };
+    return { ...b, arguments: synced };
   });
   return changed ? out : blocks;
 }
@@ -466,6 +485,7 @@ function reconstructToolCallMessage(
   firstCore: CoreMessage,
   survivingCallIds: Set<string>,
   kernelTextByCallId: Map<string, string>,
+  blockIdByCallRange: Map<string, string>,
 ): AgentMessage {
   const base = original as AnyMessage;
   const match = firstCore.text ? firstCore.text.match(REF_TAG) : null;
@@ -485,6 +505,7 @@ function reconstructToolCallMessage(
     const peeled2 = syncToolCallArgs(
       peelRefTagBlocks(filtered2),
       (callId) => kernelTextByCallId.get(callId),
+      blockIdByCallRange,
     );
     return { ...(original as object), content: peeled2 } as AgentMessage;
   }
@@ -504,6 +525,7 @@ function reconstructToolCallMessage(
   const peeled = syncToolCallArgs(
     peelRefTagBlocks(filtered),
     (callId) => kernelTextByCallId.get(callId),
+    blockIdByCallRange,
   );
   const stableTag = rewriteTagTokens(tag, coreBodyOf(firstCore.text ?? "", tag));
   const lastTextIdx = [...peeled].reverse().findIndex((b) => (b as { type?: string }).type === "text");
@@ -524,7 +546,7 @@ function coreBodyOf(coreText: string, tag: string): string {
   return coreText.slice(bodyStart);
 }
 
-function patchRefTag(original: AgentMessage, core: CoreMessage): AgentMessage {
+function patchRefTag(original: AgentMessage, core: CoreMessage, blockIdByCallRange: Map<string, string>): AgentMessage {
   const base = original as AnyMessage;
   // Skip tag injection for assistant messages — the model sees tags on its own
   // previous responses and echoes them, causing visible tag fragments in the terminal.
@@ -532,8 +554,10 @@ function patchRefTag(original: AgentMessage, core: CoreMessage): AgentMessage {
   if (base.role === "assistant") {
     if (core.contentType === "tool-call" && core.toolCallId) {
       const rawBlocks = Array.isArray(base.content) ? base.content : [];
-      const synced = syncToolCallArgs(rawBlocks, (callId) =>
-        callId === core.toolCallId ? core.text : undefined,
+      const synced = syncToolCallArgs(
+        rawBlocks,
+        (callId) => (callId === core.toolCallId ? core.text : undefined),
+        blockIdByCallRange,
       );
       if (synced !== rawBlocks) {
         return { ...(original as object), content: synced } as AgentMessage;
